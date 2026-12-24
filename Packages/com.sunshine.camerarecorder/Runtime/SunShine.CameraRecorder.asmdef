@@ -1,0 +1,9 @@
+{
+  "name": "SunShine.CameraRecorder",
+  "rootNamespace": "SunShine.CameraRecorder",
+  "references": [],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "autoReferenced": true
+}
