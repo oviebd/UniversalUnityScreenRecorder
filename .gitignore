@@ -1,0 +1,25 @@
+# Unity generated
+/Library/
+/Temp/
+/Obj/
+/Logs/
+/UserSettings/
+/MemoryCaptures/
+/Recordings/
+*.csproj
+*.sln
+*.slnx
+*.unityproj
+*.pidb
+*.booproj
+
+# Our build and test output
+/Builds/
+/TestOutput/
+/Native/Apple/build/
+results*.xml
+
+# IDE / OS
+.DS_Store
+.idea/
+.vs/
