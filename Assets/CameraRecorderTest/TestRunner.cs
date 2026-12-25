@@ -13,6 +13,7 @@ namespace SunShine.CameraRecorder.TestApp
     /// Command line: -sscr-record SECONDS [-sscr-out FILE], -sscr-cycles COUNT, -sscr-misuse.
     /// -sscr-audio records sound, -sscr-tone plays a steady tone instead of beeps,
     /// -sscr-pause AT,LENGTH pauses once, -sscr-scenario NAME changes the audio setup (see Scenario).
+    /// On Android the same options go into one intent extra: adb shell am start ... -e sscr "OPTIONS".
     /// Each prints its results, then quits with code 0 or 1. Without them, buttons are shown.
     /// </summary>
     public sealed class TestRunner : MonoBehaviour
@@ -315,12 +316,34 @@ namespace SunShine.CameraRecorder.TestApp
 
         static string Option(string name)
         {
-            string[] args = Environment.GetCommandLineArgs();
+            string[] args = Arguments();
             int index = Array.IndexOf(args, name);
             return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
         }
 
-        static bool HasFlag(string name) => Array.IndexOf(Environment.GetCommandLineArgs(), name) >= 0;
+        static bool HasFlag(string name) => Array.IndexOf(Arguments(), name) >= 0;
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        static string[] s_arguments;
+
+        static string[] Arguments()
+        {
+            if (s_arguments != null) return s_arguments;
+            using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+            using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
+            using var intent = activity.Call<AndroidJavaObject>("getIntent");
+            string extra = intent.Call<string>("getStringExtra", "sscr") ?? "";
+            return s_arguments = extra.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        /// <summary>Proportional memory of this process, including its share of libraries.</summary>
+        static double FootprintMegabytes()
+        {
+            using var debug = new AndroidJavaClass("android.os.Debug");
+            return debug.CallStatic<long>("getPss") / 1024.0;
+        }
+#else
+        static string[] Arguments() => Environment.GetCommandLineArgs();
 
 #if UNITY_IOS && !UNITY_EDITOR
         const string System_ = "__Internal";
@@ -336,5 +359,6 @@ namespace SunShine.CameraRecorder.TestApp
             var info = new ulong[64]; // rusage_info_v0: 16-byte uuid, then ri_phys_footprint as the 8th value
             return proc_pid_rusage(getpid(), 0, info) == 0 ? info[9] / 1048576.0 : -1;
         }
+#endif
     }
 }

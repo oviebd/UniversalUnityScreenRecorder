@@ -15,7 +15,8 @@ namespace SunShine.CameraRecorder.Editor
     /// <summary>
     /// Command-line builds of the test app. Options:
     /// -sscr-colorspace linear|gamma, -sscr-pipeline project|builtin, -sscr-build-path PATH,
-    /// -sscr-dev (development build), -sscr-simulator (iOS Simulator instead of a device).
+    /// -sscr-dev (development build), -sscr-simulator (iOS Simulator instead of a device),
+    /// -sscr-graphics gles|vulkan and -sscr-arm64 (Android: 64-bit only, builds faster).
     /// Project settings files are restored after the build. Do not run this from an open editor
     /// with unsaved settings.
     /// </summary>
@@ -50,6 +51,26 @@ namespace SunShine.CameraRecorder.Editor
                     : iOSSdkVersion.DeviceSDK;
                 Build(BuildTarget.iOS, path);
                 ShareDocumentsFolder(path);
+            });
+        }
+
+        public static void BuildAndroid()
+        {
+            Run(() =>
+            {
+                PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, TestAppId);
+                PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
+                PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+                PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
+                PlayerSettings.Android.targetArchitectures = HasFlag("-sscr-arm64")
+                    ? AndroidArchitecture.ARM64
+                    : AndroidArchitecture.ARM64 | AndroidArchitecture.ARMv7;
+                PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+                PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[]
+                {
+                    Option("-sscr-graphics", "gles") == "vulkan" ? GraphicsDeviceType.Vulkan : GraphicsDeviceType.OpenGLES3
+                });
+                Build(BuildTarget.Android, Option("-sscr-build-path", "Builds/Android/RecorderTest.apk"));
             });
         }
 
