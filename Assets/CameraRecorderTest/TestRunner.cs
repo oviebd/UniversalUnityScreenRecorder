@@ -352,6 +352,19 @@ namespace SunShine.CameraRecorder.TestApp
             using var debug = new AndroidJavaClass("android.os.Debug");
             return debug.CallStatic<long>("getPss") / 1024.0;
         }
+#elif UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        static string[] Arguments() => Environment.GetCommandLineArgs();
+
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr process, ulong[] info, int size);
+
+        /// <summary>The process's private memory. Graphics memory is not included.</summary>
+        static double FootprintMegabytes()
+        {
+            var info = new ulong[10]; // PROCESS_MEMORY_COUNTERS_EX: two 32-bit values, then PrivateUsage as the 9th value
+            info[0] = 80;
+            return K32GetProcessMemoryInfo(GetCurrentProcess(), info, 80) ? info[9] / 1048576.0 : -1;
+        }
 #else
         static string[] Arguments() => Environment.GetCommandLineArgs();
 

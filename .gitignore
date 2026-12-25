@@ -27,3 +27,4 @@ results*.xml
 /Native/Android/**/build/
 /Native/Android/**/.cxx/
 /Native/Android/local.properties
+/Native/Windows/build/

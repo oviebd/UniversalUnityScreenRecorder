@@ -39,6 +39,24 @@ namespace SunShine.CameraRecorder.Editor
             });
         }
 
+        public static void BuildWindows()
+        {
+            Run(() =>
+            {
+                PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Standalone, TestAppId);
+                PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
+                PlayerSettings.runInBackground = true;
+                PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
+                PlayerSettings.defaultScreenWidth = 1280;
+                PlayerSettings.defaultScreenHeight = 720;
+                PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64, false);
+                // Direct3D 12 is included to test its error message with -force-d3d12.
+                PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64,
+                    new[] { GraphicsDeviceType.Direct3D11, GraphicsDeviceType.Direct3D12 });
+                Build(BuildTarget.StandaloneWindows64, Option("-sscr-build-path", "Builds/Windows/RecorderTest.exe"));
+            });
+        }
+
         public static void BuildIOS()
         {
             Run(() =>
@@ -167,6 +185,14 @@ namespace SunShine.CameraRecorder.Editor
             {
                 importer.SetCompatibleWithEditor(false);
                 importer.SetCompatibleWithPlatform(BuildTarget.Android, true);
+            });
+            Configure("Windows/SSCameraRecorder.dll", importer =>
+            {
+                importer.SetCompatibleWithEditor(true);
+                importer.SetEditorData("OS", "Windows");
+                importer.SetEditorData("CPU", "x86_64");
+                importer.SetCompatibleWithPlatform(BuildTarget.StandaloneWindows64, true);
+                importer.SetPlatformData(BuildTarget.StandaloneWindows64, "CPU", "x86_64");
             });
             foreach (string file in new[] { "SSCRAudioRing.h", "SSCRAudioSinks.h", "SSCRAudioTimeline.h", "SSCRRecorder.h", "SSCRRecorder.mm", "SSCRPlugin.mm" })
             {

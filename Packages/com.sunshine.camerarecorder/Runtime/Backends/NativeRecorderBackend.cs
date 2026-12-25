@@ -1,4 +1,4 @@
-#if (UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)) || ((UNITY_IOS || UNITY_ANDROID) && !UNITY_EDITOR)
+#if UNITY_EDITOR_OSX || UNITY_EDITOR_WIN || ((UNITY_STANDALONE_OSX || UNITY_STANDALONE_WIN || UNITY_IOS || UNITY_ANDROID) && !UNITY_EDITOR)
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -10,7 +10,7 @@ namespace SunShine.CameraRecorder
 {
     /// <summary>
     /// Calls the native recorder, which has the same functions on every platform: AVAssetWriter in
-    /// Native/Apple, MediaCodec in Native/Android.
+    /// Native/Apple, MediaCodec in Native/Android, Media Foundation in Native/Windows.
     /// </summary>
     internal sealed class NativeRecorderBackend : IRecorderBackend
     {
@@ -95,6 +95,28 @@ namespace SunShine.CameraRecorder
             if (SSCR_NeedsCollect() != 0) GL.IssuePluginEvent(s_collectFunction, CollectEvent);
             else Application.onBeforeRender -= s_collect;
         }
+#elif UNITY_EDITOR_WIN || (UNITY_STANDALONE_WIN && !UNITY_EDITOR)
+        const string Requirement = "Direct3D11 (Player Settings > Other Settings > Graphics APIs for Windows) on 64-bit Windows";
+        static bool IsReady => SSCR_IsReady() != 0;
+        public static bool IsSupported => SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D11 &&
+                                          RuntimeInformation.ProcessArchitecture == Architecture.X64;
+
+        public GraphicsFormat SourceFormat(bool linear) =>
+            linear ? GraphicsFormat.B8G8R8A8_SRGB : GraphicsFormat.B8G8R8A8_UNorm;
+
+        // The game decides with Application.runInBackground whether it keeps running, as on macOS.
+        public void AppPaused(double elapsed) { }
+
+        /// <summary>Windows' AAC encoder has only four bitrates.</summary>
+        static int NearestAudioBitrate(int wanted)
+        {
+            int best = 96_000;
+            foreach (int candidate in new[] { 128_000, 160_000, 192_000 })
+                if (Math.Abs(candidate - wanted) < Math.Abs(best - wanted)) best = candidate;
+            if (best != wanted)
+                Debug.LogWarning($"[CameraRecorder] Windows cannot encode sound with {wanted} bit/s. Using {best}.");
+            return best;
+        }
 #else
         const string Requirement = "Metal";
         static bool IsReady => SSCR_IsReady() != 0;
@@ -132,6 +154,10 @@ namespace SunShine.CameraRecorder
                 AudioBitrate = config.AudioBitrate,
                 AudioSampleRate = config.AudioSampleRate
             };
+
+#if UNITY_EDITOR_WIN || (UNITY_STANDALONE_WIN && !UNITY_EDITOR)
+            if (config.RecordAudio) native.AudioBitrate = NearestAudioBitrate(config.AudioBitrate);
+#endif
 
             // Can sync with the render thread, so it is called once per recording.
             IntPtr texture = source.GetNativeTexturePtr();
