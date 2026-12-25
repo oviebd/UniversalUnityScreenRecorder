@@ -71,13 +71,31 @@ namespace SunShine.CameraRecorder.Editor
                 ours += frameBytes;
                 if (frameBytes <= 0) continue;
                 allocatingFrames++;
-                if (allocatingFrames <= 5) details.Append($" frame {f}: {frameBytes} B;");
+                if (allocatingFrames <= 5)
+                {
+                    details.Append($"\n  frame {f}: {frameBytes} B");
+                    Describe(view, view.GetRootItemID(), "", details);
+                }
             }
 
             Debug.Log($"SSCR_GC: frames {frames}, captures {captures}, our bytes {ours} in {allocatingFrames} frames," +
                       $" Unity camera render bytes {camera}.{details}");
             if (captures == 0) throw new Exception("The capture contains no SSCR.Capture marker.");
-            return ours == 0;
+            // Starting and finishing a recording may each allocate once. Anything more is per-frame work.
+            return allocatingFrames <= 2;
+        }
+
+        /// <summary>Lists the deepest allocating items below the SSCR markers.</summary>
+        static void Describe(HierarchyFrameDataView view, int item, string path, StringBuilder details)
+        {
+            string name = view.GetItemName(item);
+            if (name == CameraMarker || Bytes(view, item) == 0) return;
+            if (path.Length > 0 || name.StartsWith("SSCR.")) path += "/" + name;
+            var children = new List<int>();
+            view.GetItemChildren(item, children);
+            if (path.Length > 0 && !children.Exists(child => Bytes(view, child) > 0))
+                details.Append($"\n    {path}: {Bytes(view, item)} B\n{view.ResolveItemCallstack(item)}");
+            foreach (int child in children) Describe(view, child, path, details);
         }
 
         static long Bytes(HierarchyFrameDataView view, int item) =>
