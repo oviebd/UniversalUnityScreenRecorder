@@ -19,7 +19,7 @@ and may be merged later. So:
 
 - Minimum Unity version: 2022.3 LTS
 - Render pipelines: Built-in and URP first, HDRP later
-- Minimum OS: iOS 14, macOS 11, Android API 24, Windows 10 x64
+- Minimum OS: iOS 14, macOS 11, Android API 26, Windows 10 x64
 - Package id: `com.sunshine.camerarecorder`
 - Unity editor path: `UNITY=/Applications/Unity/Hub/Editor/6000.7.1f1/Unity.app/Contents/MacOS/Unity`
 
@@ -40,10 +40,11 @@ Packages/com.sunshine.camerarecorder/
 Native/
   Apple/              shared Objective-C++ core for iOS and macOS
   Android/            Gradle project
+  Shared/             C++ audio code and its tests, used by every platform
   Windows/            CMake project
 ```
 
-`Native/Apple` is the single source of truth for Apple code. A script copies it to
+`Native/Apple` and `Native/Shared` are the single source of truth for Apple code. A script copies them to
 `Plugins/iOS` and builds the macOS bundle. Never hand-edit the copies.
 
 ## Architecture
@@ -54,7 +55,7 @@ AudioListener (`OnAudioFilterRead`) -> ring buffer -> AAC -> same MP4
 | Platform | Encoder | GPU path |
 | --- | --- | --- |
 | iOS, macOS | AVAssetWriter | Metal blit into CVPixelBuffer |
-| Android GLES | MediaCodec + MediaMuxer | Draw into the encoder input Surface |
+| Android GLES | MediaCodec + MediaMuxer | Copy into an AHardwareBuffer, own thread draws it into the encoder input Surface |
 | Android Vulkan | MediaCodec + MediaMuxer | Prototype first; AsyncGPUReadback as fallback |
 | Windows | Media Foundation Sink Writer | D3D11 texture first, D3D12 later |
 

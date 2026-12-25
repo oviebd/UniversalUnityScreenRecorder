@@ -1,7 +1,15 @@
 # Camera Recorder
 
 Records a Camera or RenderTexture, with the game's sound, to an H.264 and AAC MP4 at runtime.
-This version supports macOS and iOS (Metal).
+
+| Platform | Needs | Status |
+| --- | --- | --- |
+| macOS 11, iOS 14 | Metal | Supported |
+| Android 8 (API 26) | OpenGL ES 3.1 | **Experimental: tested only in an emulator, not on a phone** |
+
+On Android, select OpenGLES3 under Player Settings > Other Settings > Graphics APIs. Unity may choose
+Vulkan by default, which is not supported yet: `IsSupported` is then false and `Start` throws
+`NotSupported`.
 
 ```csharp
 using SunShine.CameraRecorder;
@@ -26,6 +34,9 @@ An existing file is never overwritten.
 - `Dispose` during a recording cancels it and deletes the partial file.
 - On iOS, going to the background finishes the file. `State` becomes `Interrupted` and `StopAsync`
   returns the file. Short interruptions such as Control Center pause the recording instead.
+- On Android the file is also finished when the app is paused. That includes screens that cover the
+  app, such as permission dialogs, because Android reports those in the same way. Ask for
+  permissions before you start.
 - Await `StopAsync`. Blocking on it from the main thread deadlocks.
 - Recording needs Play mode and a window. It does not run with `-batchmode`.
 
@@ -44,10 +55,10 @@ An existing file is never overwritten.
 
 - **Sources with Bypass Listener Effects are not recorded**, because sound is captured as a
   listener effect. Plugins with their own audio engine, such as FMOD and Wwise, are not either.
-
 - **Screen Space - Overlay canvases are not recorded.** No camera renders them. Use
   Screen Space - Camera or World Space for UI that must be in the video.
 - The recorded camera is rendered twice, once for the screen and once for the video.
 - Effects that depend on the previous frame, such as TAA and motion blur, share their history
   between the two renders and can look different while recording.
+- On Android, files are in the app's own folder. The Gallery does not show them.
 - Quitting the app during a recording can leave an unplayable partial file.
