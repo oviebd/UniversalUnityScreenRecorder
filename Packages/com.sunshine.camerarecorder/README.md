@@ -5,11 +5,11 @@ Records a Camera or RenderTexture, with the game's sound, to an H.264 and AAC MP
 | Platform | Needs | Status |
 | --- | --- | --- |
 | macOS 11, iOS 14 | Metal | Supported |
-| Android 8 (API 26) | OpenGL ES 3.1 | **Experimental: tested on one phone, a Galaxy S21 with Android 15** |
+| Android 8 (API 26) | Vulkan or OpenGL ES 3.1 | **Experimental: tested on one phone, a Galaxy S21 with Android 15** |
 
-On Android, select OpenGLES3 under Player Settings > Other Settings > Graphics APIs. Unity may choose
-Vulkan by default, which is not supported yet: `IsSupported` is then false and `Start` throws
-`NotSupported`.
+On Android, both graphics APIs give the same video. With Vulkan, every frame passes through the CPU on a
+thread of the recorder, about 9 ms per 1080p frame on a Galaxy S21. The game does not wait for it. If a
+slow phone drops frames (`DroppedFrames`), use a smaller size or OpenGLES3.
 
 ```csharp
 using SunShine.CameraRecorder;

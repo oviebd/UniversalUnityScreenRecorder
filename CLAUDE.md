@@ -56,7 +56,7 @@ AudioListener (`OnAudioFilterRead`) -> ring buffer -> AAC -> same MP4
 | --- | --- | --- |
 | iOS, macOS | AVAssetWriter | Metal blit into CVPixelBuffer |
 | Android GLES | MediaCodec + MediaMuxer | Copy into an AHardwareBuffer, own thread draws it into the encoder input Surface |
-| Android Vulkan | MediaCodec + MediaMuxer | Prototype first; AsyncGPUReadback as fallback |
+| Android Vulkan | MediaCodec + MediaMuxer | Copy into CPU-readable memory in Unity's command buffer, own thread waits for a VkEvent, uploads it to GLES and draws it into the encoder input Surface |
 | Windows | Media Foundation Sink Writer | D3D11 texture first, D3D12 later |
 
 All backends implement one internal C# interface, `IRecorderBackend`.

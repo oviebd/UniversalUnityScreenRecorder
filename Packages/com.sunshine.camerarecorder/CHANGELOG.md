@@ -1,7 +1,7 @@
 # Changelog
 
 ## [0.3.0] - Unreleased
-- Experimental: record on Android 8 or newer with OpenGL ES 3.1. Tested on one phone, a Galaxy S21.
+- Experimental: record on Android 8 or newer with Vulkan or OpenGL ES 3.1. Tested on one phone, a Galaxy S21.
 - Fixed wrong strong colors in Android recordings, seen on a Galaxy S21.
 
 ## [0.2.0] - Unreleased
