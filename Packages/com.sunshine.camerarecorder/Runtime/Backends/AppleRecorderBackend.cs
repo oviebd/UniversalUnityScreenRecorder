@@ -26,6 +26,9 @@ namespace SunShine.CameraRecorder
             public int Height;
             public int FrameRate;
             public int VideoBitrate;
+            public int RecordAudio;
+            public int AudioBitrate;
+            public int AudioSampleRate;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -35,6 +38,9 @@ namespace SunShine.CameraRecorder
             public int ErrorCode;
             public long FramesWritten;
             public long FramesDropped;
+            public long AudioFramesWritten;
+            public long AudioFramesLost;
+            public long AudioFramesSilent;
         }
 
         [DllImport(Library)] static extern void SSCR_RegisterPlugin();
@@ -42,6 +48,9 @@ namespace SunShine.CameraRecorder
         [DllImport(Library)] static extern int SSCR_Create(ref NativeConfig config, byte[] pathUtf8, IntPtr texture, out int errorCode);
         [DllImport(Library)] static extern int SSCR_BeginFrame(int session, long timestampNs);
         [DllImport(Library)] static extern void SSCR_AbortFrame(int slot);
+        [DllImport(Library)] static extern void SSCR_SetClock(int session, long elapsedNs, int running);
+        [DllImport(Library)] static extern int SSCR_GetAudioSink(int session);
+        [DllImport(Library)] static extern void SSCR_WriteAudio(int sink, float[] samples, int frames, int channels, int sampleRate);
         [DllImport(Library)] static extern void SSCR_Stop(int session, long endTimestampNs);
         [DllImport(Library)] static extern void SSCR_Release(int session);
         [DllImport(Library)] static extern void SSCR_GetStatus(int session, out NativeStatus status);
@@ -50,6 +59,7 @@ namespace SunShine.CameraRecorder
 
         int _session;
         int _slot = -1;
+        volatile int _audioSink;
         IntPtr _renderEvent;
 
         public static bool IsSupported => SystemInfo.graphicsDeviceType == GraphicsDeviceType.Metal;
@@ -74,7 +84,10 @@ namespace SunShine.CameraRecorder
                 Width = config.Width,
                 Height = config.Height,
                 FrameRate = config.FrameRate,
-                VideoBitrate = config.VideoBitrate
+                VideoBitrate = config.VideoBitrate,
+                RecordAudio = config.RecordAudio ? 1 : 0,
+                AudioBitrate = config.AudioBitrate,
+                AudioSampleRate = config.AudioSampleRate
             };
 
             // Can sync with the render thread, so it is called once per recording.
@@ -84,6 +97,7 @@ namespace SunShine.CameraRecorder
             if (_session == 0)
                 throw new RecorderException((RecorderErrorCode)error,
                     "The native recorder rejected the settings or the source texture.");
+            _audioSink = SSCR_GetAudioSink(_session);
         }
 
         public FrameRequest TryBeginFrame(double timestamp)
@@ -111,6 +125,13 @@ namespace SunShine.CameraRecorder
             _slot = -1;
         }
 
+        public void SetClock(double elapsed, bool running) =>
+            SSCR_SetClock(_session, ToNanoseconds(elapsed), running ? 1 : 0);
+
+        // The native side ignores a handle that was released in the meantime.
+        public void WriteAudio(float[] samples, int channels, int sampleRate) =>
+            SSCR_WriteAudio(_audioSink, samples, samples.Length / channels, channels, sampleRate);
+
         public void Stop(double endTimestamp) => SSCR_Stop(_session, ToNanoseconds(endTimestamp));
 
         public BackendStatus GetStatus()
@@ -121,7 +142,10 @@ namespace SunShine.CameraRecorder
                 State = (BackendState)native.State,
                 ErrorCode = (RecorderErrorCode)native.ErrorCode,
                 FramesWritten = native.FramesWritten,
-                FramesDropped = native.FramesDropped
+                FramesDropped = native.FramesDropped,
+                AudioFramesWritten = native.AudioFramesWritten,
+                AudioFramesLost = native.AudioFramesLost,
+                AudioFramesSilent = native.AudioFramesSilent
             };
         }
 
@@ -136,6 +160,7 @@ namespace SunShine.CameraRecorder
         public void Dispose()
         {
             AbortFrame();
+            _audioSink = 0;
             if (_session == 0) return;
             SSCR_Release(_session);
             _session = 0;

@@ -13,6 +13,9 @@ namespace SunShine.CameraRecorder.TestApp
 
         public Camera Camera { get; private set; }
 
+        /// <summary>White bar that TestSound shows together with each beep.</summary>
+        public GameObject Flash { get; private set; }
+
         Transform _mover;
         TextMesh _timer;
         int _shownTenths = -1;
@@ -20,6 +23,7 @@ namespace SunShine.CameraRecorder.TestApp
         void Awake()
         {
             Camera = new GameObject("Test Camera").AddComponent<Camera>();
+            Camera.gameObject.AddComponent<AudioListener>();
             Camera.transform.position = new Vector3(0, 0, -10);
             Camera.orthographic = true;
             Camera.orthographicSize = 5;
@@ -30,6 +34,9 @@ namespace SunShine.CameraRecorder.TestApp
             AddPatch("Green", -2, new Color32(0, 255, 0, 255));
             AddPatch("Blue", 2, new Color32(0, 0, 255, 255));
             AddPatch("Gray", 6, new Color32(128, 128, 128, 255));
+
+            Flash = AddQuad("Flash", new Vector3(0, 2.6f, 0), new Vector3(3, 1, 1), Color.white).gameObject;
+            Flash.SetActive(false);
 
             AddText("TOP LEFT", new Vector3(-8.6f, 4.8f, 0), TextAnchor.UpperLeft);
             _timer = AddText("0.0", new Vector3(0, -4.6f, 0), TextAnchor.LowerCenter);

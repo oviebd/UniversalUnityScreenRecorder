@@ -1,6 +1,9 @@
 // Shared by iOS and macOS. Edit only in Native/Apple, then run build_apple.sh.
 #import "SSCRRecorder.h"
 
+#include "SSCRAudioRing.h"
+#include "SSCRAudioTimeline.h"
+
 #import <AVFoundation/AVFoundation.h>
 #import <TargetConditionals.h>
 #if TARGET_OS_IOS
@@ -8,6 +11,8 @@
 #endif
 
 #include <mutex>
+#include <time.h>
+#include <vector>
 
 #if !__has_feature(objc_arc)
 #error SSCRRecorder.mm must be compiled with -fobjc-arc
@@ -22,6 +27,26 @@ const int kMaxPixelBuffers = 10;
 // How long a stop waits for frames whose GPU work never reports back.
 const double kStopTimeoutSeconds = 2.0;
 const int32_t kNsPerSecond = 1000000000;
+
+// Sound waits in the ring this long, also while the encoder opens.
+const int kRingSeconds = 3;
+const int64_t kAudioIntervalNs = 50 * NSEC_PER_MSEC;
+// Blocks are used only after this delay, so a pause that falls inside one is already known.
+const int64_t kAudioDelayNs = 50 * NSEC_PER_MSEC;
+// When no sound arrives for this long, silence is written so the writer does not hold back video.
+const int64_t kAudioStallNs = 250 * NSEC_PER_MSEC;
+// How long a stop waits for the last sound.
+const int64_t kAudioStopWaitNs = 100 * NSEC_PER_MSEC;
+const int64_t kMinAudioChunk = 1024;
+const int64_t kMaxAudioChunk = 8192;
+
+struct ClockMark {
+    int64_t hostNs;
+    int64_t elapsedNs;
+    bool running;
+};
+
+int64_t HostNow() { return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
 CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
 
@@ -41,6 +66,14 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
     int64_t _written;
     int64_t _dropped;
     int _inFlight;
+    std::vector<ClockMark> _clockMarks;
+    int64_t _stopHostNs;
+    BOOL _inBackground;
+    int64_t _audioLost;
+    int64_t _audioSilent;
+    int64_t _audioWritten;
+
+    std::shared_ptr<SSCRAudioRing> _ring;
 
     // Set up on _queue before the state becomes Recording. The render thread reads them after that.
     AVAssetWriter *_writer;
@@ -53,6 +86,13 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
     int64_t _lastTimestampNs;
     int64_t _endNs;
     BOOL _finishStarted;
+    AVAssetWriterInput *_audioInput;
+    CMAudioFormatDescriptionRef _audioFormat;
+    dispatch_source_t _audioTimer;
+    std::unique_ptr<SSCRAudioTimeline> _timeline;
+    std::vector<float> _audioBlock;
+    int64_t _audioPosition;
+    int64_t _audioDiscarded;
 
 #if TARGET_OS_IOS
     // Used only on the main thread.
@@ -72,6 +112,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
         _endNs = -1;
         _queue = dispatch_queue_create("com.sunshine.camerarecorder.writer",
                                        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+        if (config.recordAudio) _ring = std::make_shared<SSCRAudioRing>((int64_t)config.audioSampleRate * kRingSeconds);
         _poolLimits = @{(id)kCVPixelBufferPoolAllocationThresholdKey : @(kMaxPixelBuffers)};
 #if TARGET_OS_IOS
         _backgroundTask = UIBackgroundTaskInvalid;
@@ -88,6 +129,8 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
 #if TARGET_OS_IOS
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 #endif
+    if (_audioTimer) dispatch_source_cancel(_audioTimer);
+    if (_audioFormat) CFRelease(_audioFormat);
     if (_textureCache) CFRelease(_textureCache);
 }
 
@@ -110,6 +153,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
                 [self failWithCode:SSCRErrorEncoderSetupFailed message:problem];
                 return;
             }
+            [self startAudioTimer];
             std::lock_guard<std::mutex> lock(self->_mutex);
             if (self->_state == SSCRStateStarting) self->_state = SSCRStateRecording;
         }
@@ -160,10 +204,178 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
                                    }];
     if (![_writer canAddInput:_input]) return @"AVAssetWriter does not accept the video input.";
     [_writer addInput:_input];
+    if (_ring) {
+        NSString *problem = [self addAudioInput];
+        if (problem) return problem;
+    }
     if (![_writer startWriting]) return [self describe:_writer.error];
     [_writer startSessionAtSourceTime:kCMTimeZero];
     if (!_adaptor.pixelBufferPool) return @"AVAssetWriter did not create a pixel buffer pool.";
     return nil;
+}
+
+#pragma mark - Audio
+
+- (std::shared_ptr<SSCRAudioRing>)audioRing {
+    return _ring;
+}
+
+- (void)setClock:(int64_t)elapsedNs running:(BOOL)running {
+    if (!_ring) return;
+    std::lock_guard<std::mutex> lock(_mutex);
+    _clockMarks.push_back({HostNow(), elapsedNs, (bool)running});
+}
+
+/// Returns nil on success, otherwise a description of the problem.
+- (NSString *)addAudioInput {
+    int rate = _config.audioSampleRate;
+    // AAC at low rates allows only low bitrates, so other rates are converted by the writer.
+    NSDictionary *settings = @{
+        AVFormatIDKey : @(kAudioFormatMPEG4AAC),
+        AVSampleRateKey : @(rate == 44100 ? 44100.0 : 48000.0),
+        AVNumberOfChannelsKey : @2,
+        AVEncoderBitRateKey : @(_config.audioBitrate),
+    };
+    if (![_writer canApplyOutputSettings:settings forMediaType:AVMediaTypeAudio])
+        return [NSString stringWithFormat:@"The AAC encoder does not accept %d bit/s.", _config.audioBitrate];
+
+    AudioStreamBasicDescription pcm = {};
+    pcm.mSampleRate = rate;
+    pcm.mFormatID = kAudioFormatLinearPCM;
+    pcm.mFormatFlags = kAudioFormatFlagsNativeFloatPacked;
+    pcm.mBytesPerPacket = pcm.mBytesPerFrame = 2 * sizeof(float);
+    pcm.mFramesPerPacket = 1;
+    pcm.mChannelsPerFrame = 2;
+    pcm.mBitsPerChannel = 32;
+    OSStatus status = CMAudioFormatDescriptionCreate(kCFAllocatorDefault, &pcm, 0, NULL, 0, NULL, NULL, &_audioFormat);
+    if (status != noErr) return [NSString stringWithFormat:@"CMAudioFormatDescriptionCreate failed (%d).", (int)status];
+
+    _audioInput = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:settings];
+    _audioInput.expectsMediaDataInRealTime = YES;
+    if (![_writer canAddInput:_audioInput]) return @"AVAssetWriter does not accept the audio input.";
+    [_writer addInput:_audioInput];
+    _timeline = std::make_unique<SSCRAudioTimeline>(rate);
+    return nil;
+}
+
+- (void)startAudioTimer {
+    if (!_timeline) return;
+    __weak SSCRRecorder *weakSelf = self;
+    _audioTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
+    dispatch_source_set_timer(_audioTimer, DISPATCH_TIME_NOW, (uint64_t)kAudioIntervalNs, kAudioIntervalNs / 5);
+    dispatch_source_set_event_handler(_audioTimer, ^{
+        @autoreleasepool {
+            [weakSelf writeAudio];
+        }
+    });
+    dispatch_resume(_audioTimer);
+}
+
+/// Queue only. Moves sound that arrived up to `untilNs` from the ring into the timeline.
+- (void)collectAudioUntil:(int64_t)untilNs {
+    std::vector<ClockMark> marks;
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        marks.swap(_clockMarks);
+    }
+    for (const ClockMark &mark : marks) _timeline->SetClock(mark.hostNs, mark.elapsedNs, mark.running);
+    SSCRAudioBlock block;
+    while (_ring->Read(untilNs, &block, &_audioBlock))
+        _timeline->AddBlock(_audioBlock.data(), block.frames, block.sampleRate, block.arrivalNs, block.position);
+}
+
+/// Queue only.
+- (void)writeAudio {
+    if (!_timeline || _finishStarted || _writer.status != AVAssetWriterStatusWriting) return;
+    int64_t now = HostNow();
+    [self collectAudioUntil:now - kAudioDelayNs];
+    if (now - _timeline->Position() > kAudioStallNs) _timeline->SilenceUntil(now - kAudioStallNs / 2);
+    [self appendAudioAtLeast:kMinAudioChunk];
+}
+
+/// Queue only. Appends what the encoder takes now and keeps the rest.
+- (void)appendAudioAtLeast:(int64_t)minimum {
+    while (_timeline->ReadyFrames() >= minimum && _timeline->ReadyFrames() > 0) {
+        int64_t frames = std::min(_timeline->ReadyFrames(), kMaxAudioChunk);
+        if (!_audioInput.readyForMoreMediaData) {
+            if (_timeline->ReadyFrames() < (int64_t)_config.audioSampleRate * kRingSeconds) break;
+            _audioDiscarded += frames;  // the encoder is stuck, so do not queue without limit
+        } else {
+            NSString *problem = [self appendAudio:_timeline->Ready() frames:frames];
+            if (problem) {
+                [self failWithCode:SSCRErrorEncodingFailed message:problem];
+                return;
+            }
+        }
+        _timeline->Consume(frames);
+        _audioPosition += frames;
+    }
+    std::lock_guard<std::mutex> lock(_mutex);
+    _audioWritten = _audioPosition - _audioDiscarded;
+    _audioLost = _ring->LostFrames() + _audioDiscarded;
+    _audioSilent = _timeline->SilentFrames();
+}
+
+/// Returns nil on success, otherwise a description of the problem.
+- (NSString *)appendAudio:(const float *)stereo frames:(int64_t)frames {
+    size_t bytes = (size_t)frames * 2 * sizeof(float);
+    CMBlockBufferRef data = NULL;
+    CMSampleBufferRef sample = NULL;
+    OSStatus status = CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, NULL, bytes, kCFAllocatorDefault, NULL, 0,
+                                                         bytes, kCMBlockBufferAssureMemoryNowFlag, &data);
+    if (status == noErr) status = CMBlockBufferReplaceDataBytes(stereo, data, 0, bytes);
+    if (status == noErr)
+        status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(kCFAllocatorDefault, data, _audioFormat, frames,
+                                                                      CMTimeMake(_audioPosition, _config.audioSampleRate),
+                                                                      NULL, &sample);
+    NSString *problem = nil;
+    if (status != noErr) {
+        problem = [NSString stringWithFormat:@"Could not create an audio buffer (%d).", (int)status];
+    } else {
+        @try {
+            if (![_audioInput appendSampleBuffer:sample]) problem = [self describe:_writer.error];
+        } @catch (NSException *exception) {
+            problem = exception.reason ?: exception.name;
+        }
+    }
+    if (sample) CFRelease(sample);
+    if (data) CFRelease(data);
+    return problem;
+}
+
+/// Queue only. Finishes the file as soon as the sound up to the stop has arrived.
+- (void)finishAfterLastSound {
+    if (_timeline && !_finishStarted && _writer.status == AVAssetWriterStatusWriting) {
+        int64_t stopHostNs;
+        BOOL hurry;
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            if (_state != SSCRStateFinishing) return;
+            stopHostNs = _stopHostNs;
+            hurry = _inBackground;
+        }
+        [self collectAudioUntil:stopHostNs];
+        if (!hurry && _timeline->Position() < stopHostNs && HostNow() < stopHostNs + kAudioStopWaitNs) {
+            __weak SSCRRecorder *weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), _queue, ^{
+                [weakSelf finishAfterLastSound];
+            });
+            return;
+        }
+    }
+    [self finishFile];
+}
+
+/// Queue only. Writes the remaining sound and pads it to the end of the video.
+- (void)finishAudioAt:(int64_t)endNs {
+    _timeline->Finish(endNs);
+    int64_t deadline = HostNow() + kNsPerSecond;
+    [self appendAudioAtLeast:1];
+    // The writer needs a moment when a lot is left. This blocks only the private queue.
+    while (_timeline->ReadyFrames() > 0 && _writer.status == AVAssetWriterStatusWriting && HostNow() < deadline) {
+        usleep(2000);
+        [self appendAudioAtLeast:1];
+    }
 }
 
 #pragma mark - Frames
@@ -271,7 +483,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
         if (dropped) _dropped++;
         finish = _state == SSCRStateFinishing && _inFlight == 0;
     }
-    if (finish) [self finishFile];
+    if (finish) [self finishAfterLastSound];
 }
 
 #pragma mark - Stop
@@ -281,6 +493,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
         std::lock_guard<std::mutex> lock(_mutex);
         if (_state != SSCRStateStarting && _state != SSCRStateRecording) return;
         _state = SSCRStateFinishing;
+        _stopHostNs = HostNow();
     }
     // Runs after a start that is still in progress, because the queue is serial.
     dispatch_async(_queue, ^{
@@ -290,7 +503,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
             std::lock_guard<std::mutex> lock(self->_mutex);
             idle = self->_state == SSCRStateFinishing && self->_inFlight == 0;
         }
-        if (idle) [self finishFile];
+        if (idle) [self finishAfterLastSound];
     });
     // Weak, so a finished recording does not keep its buffers alive until the timeout.
     __weak SSCRRecorder *weakSelf = self;
@@ -317,8 +530,17 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
 
     int64_t frameNs = kNsPerSecond / _config.frameRate;
     int64_t endNs = _endNs > _lastTimestampNs ? _endNs : _lastTimestampNs + frameNs;
+    if (_audioTimer) dispatch_source_cancel(_audioTimer);
+    if (_timeline) {
+        [self finishAudioAt:endNs];
+        if (_writer.status != AVAssetWriterStatusWriting) {
+            [self failWithCode:SSCRErrorEncodingFailed message:[self describe:_writer.error]];
+            return;
+        }
+    }
     [_writer endSessionAtSourceTime:TimeFromNs(endNs)];
     [_input markAsFinished];
+    [_audioInput markAsFinished];
     [_writer finishWritingWithCompletionHandler:^{
         dispatch_async(self->_queue, ^{
             if (self->_writer.status != AVAssetWriterStatusCompleted) {
@@ -372,6 +594,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
 
 /// Queue only. The path did not exist before this recording, so the file is ours to delete.
 - (void)discardWriter {
+    if (_audioTimer) dispatch_source_cancel(_audioTimer);
     if (!_writer) return;
     if (_writer.status == AVAssetWriterStatusWriting) [_writer cancelWriting];
     [self deleteFile];
@@ -390,6 +613,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
     {
         std::lock_guard<std::mutex> lock(_mutex);
         if (_state != SSCRStateStarting && _state != SSCRStateRecording && _state != SSCRStateFinishing) return;
+        _inBackground = YES;
     }
     if (_backgroundTask == UIBackgroundTaskInvalid) {
         __weak SSCRRecorder *weakSelf = self;
@@ -421,7 +645,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
 
 - (SSCRStatus)status {
     std::lock_guard<std::mutex> lock(_mutex);
-    return (SSCRStatus){_state, _errorCode, _written, _dropped};
+    return (SSCRStatus){_state, _errorCode, _written, _dropped, _audioWritten, _audioLost, _audioSilent};
 }
 
 - (NSString *)errorMessage {

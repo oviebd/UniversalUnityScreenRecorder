@@ -18,6 +18,9 @@ namespace SunShine.CameraRecorder.Tests
             public int Submitted;
             public double StoppedAt = -1;
             public bool Disposed;
+            public double ClockElapsed = -1;
+            public bool ClockRunning;
+            public int AudioCalls;
 
             public void Start(in BackendConfig config, RenderTexture source)
             {
@@ -28,6 +31,14 @@ namespace SunShine.CameraRecorder.Tests
             public FrameRequest TryBeginFrame(double timestamp) => NextRequest;
             public void EndFrame(CommandBuffer commands) => Submitted++;
             public void AbortFrame() { }
+
+            public void SetClock(double elapsed, bool running)
+            {
+                ClockElapsed = elapsed;
+                ClockRunning = running;
+            }
+
+            public void WriteAudio(float[] samples, int channels, int sampleRate) => AudioCalls++;
 
             public void Stop(double endTimestamp)
             {
@@ -100,8 +111,8 @@ namespace SunShine.CameraRecorder.Tests
                 CodeOf(() => Create(new RecorderSettings { FrameRate = 0 }).Start(_source)));
             Assert.AreEqual(RecorderErrorCode.InvalidSettings,
                 CodeOf(() => Create(new RecorderSettings { VideoBitrate = 0 }).Start(_source)));
-            Assert.AreEqual(RecorderErrorCode.NotSupported,
-                CodeOf(() => Create(new RecorderSettings { RecordAudio = true }).Start(_source)));
+            Assert.AreEqual(RecorderErrorCode.InvalidSettings,
+                CodeOf(() => Create(new RecorderSettings { RecordAudio = true, AudioBitrate = 0 }).Start(_source)));
         }
 
         [Test]
@@ -194,6 +205,82 @@ namespace SunShine.CameraRecorder.Tests
             Assert.AreEqual(RecorderState.Paused, recorder.State);
             recorder.Resume();
             Assert.AreEqual(RecorderState.Recording, recorder.State);
+        }
+
+        [Test]
+        public void AudioClockFollowsPauseAndStop()
+        {
+            CameraRecorder recorder = Create();
+            recorder.Start(_source);
+            Assert.AreEqual((0.0, true), (_backend.ClockElapsed, _backend.ClockRunning));
+            _now += 2;
+            recorder.Pause();
+            Assert.AreEqual(2, _backend.ClockElapsed, 1e-9);
+            Assert.IsFalse(_backend.ClockRunning);
+            _now += 5;
+            recorder.Resume();
+            Assert.AreEqual(2, _backend.ClockElapsed, 1e-9);
+            Assert.IsTrue(_backend.ClockRunning);
+            _now += 1;
+            recorder.StopAsync();
+            Assert.AreEqual(3, _backend.ClockElapsed, 1e-9);
+            Assert.IsFalse(_backend.ClockRunning);
+        }
+
+        [Test]
+        public void AudioTapFollowsTheActiveListener()
+        {
+            foreach (AudioListener other in Resources.FindObjectsOfTypeAll<AudioListener>()) other.enabled = false;
+            var first = new GameObject("First", typeof(AudioListener));
+            var second = new GameObject("Second", typeof(AudioListener));
+            try
+            {
+                second.SetActive(false);
+                CameraRecorder recorder = Create(new RecorderSettings { Width = 64, Height = 64, RecordAudio = true });
+                recorder.Start(_source);
+                Assert.IsTrue(_backend.Config.RecordAudio);
+                Assert.Greater(_backend.Config.AudioSampleRate, 0);
+                Assert.IsNotNull(first.GetComponent<AudioTap>());
+
+                first.SetActive(false);
+                second.SetActive(true);
+                _now += 1;
+                recorder.Poll();
+                Assert.IsNull(first.GetComponent<AudioTap>());
+                Assert.IsNotNull(second.GetComponent<AudioTap>());
+
+                second.SetActive(false);
+                LogAssert.Expect(LogType.Warning,
+                    "[CameraRecorder] No active AudioListener found. The recording is silent until there is one.");
+                _now += 1;
+                recorder.Poll();
+                _now += 1;
+                recorder.Poll(); // warns only once
+
+                recorder.Dispose();
+                Assert.IsNull(second.GetComponent<AudioTap>());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(first);
+                UnityEngine.Object.DestroyImmediate(second);
+            }
+        }
+
+        [Test]
+        public void NoAudioComponentWithoutRecordAudio()
+        {
+            var listener = new GameObject("Listener", typeof(AudioListener));
+            try
+            {
+                Create().Start(_source);
+                Assert.IsFalse(_backend.Config.RecordAudio);
+                Assert.IsNull(listener.GetComponent<AudioTap>());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(listener);
+            }
         }
 
         [Test]

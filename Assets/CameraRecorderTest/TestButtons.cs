@@ -65,7 +65,7 @@ namespace SunShine.CameraRecorder.TestApp
             }
             try
             {
-                _recorder = new CameraRecorder(new RecorderSettings());
+                _recorder = new CameraRecorder(_runner.Settings(null));
                 _recorder.Start(_camera);
                 Debug.Log("SSCR_APP: recording started");
             }
@@ -86,7 +86,7 @@ namespace SunShine.CameraRecorder.TestApp
             {
                 string path = await recorder.StopAsync();
                 _message = $"{endedAs}: {Path.GetFileName(path)}";
-                Debug.Log($"SSCR_OUTPUT: {path} endedAs={endedAs} captured={recorder.CapturedFrames} dropped={recorder.DroppedFrames} missed={recorder.MissedFrames}");
+                Debug.Log($"SSCR_OUTPUT: {path} endedAs={endedAs} captured={recorder.CapturedFrames} dropped={recorder.DroppedFrames} missed={recorder.MissedFrames} audio={recorder.AudioFramesWritten} audioLost={recorder.AudioFramesLost} audioSilent={recorder.AudioFramesSilent}");
             }
             catch (Exception e)
             {
@@ -102,7 +102,7 @@ namespace SunShine.CameraRecorder.TestApp
         {
             if (_busy || _recorder != null) return;
             _busy = true;
-            _message = "Self-test running (about 45 s)";
+            _message = "Self-test running (about 60 s)";
             try
             {
                 await _runner.RunCycles(10);

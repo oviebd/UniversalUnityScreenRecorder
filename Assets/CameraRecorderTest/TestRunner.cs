@@ -11,6 +11,8 @@ namespace SunShine.CameraRecorder.TestApp
 {
     /// <summary>
     /// Command line: -sscr-record SECONDS [-sscr-out FILE], -sscr-cycles COUNT, -sscr-misuse.
+    /// -sscr-audio records sound, -sscr-tone plays a steady tone instead of beeps,
+    /// -sscr-pause AT,LENGTH pauses once, -sscr-scenario NAME changes the audio setup (see Scenario).
     /// Each prints its results, then quits with code 0 or 1. Without them, buttons are shown.
     /// </summary>
     public sealed class TestRunner : MonoBehaviour
@@ -25,11 +27,17 @@ namespace SunShine.CameraRecorder.TestApp
             public long captured;
             public long dropped;
             public long missed;
+            public long audioFrames;
+            public long audioLost;
+            public long audioSilent;
+            public int audioRate;
             public string colorSpace;
             public string pipeline;
         }
 
         Camera _camera;
+        TestSound _sound;
+        bool _audio;
         int _failures;
 
         async void Start()
@@ -40,7 +48,11 @@ namespace SunShine.CameraRecorder.TestApp
             string record = Option("-sscr-record");
             string cycles = Option("-sscr-cycles");
             bool misuse = HasFlag("-sscr-misuse");
-            if (record == null && cycles == null && !misuse)
+            bool interactive = record == null && cycles == null && !misuse;
+            _audio = interactive || HasFlag("-sscr-audio");
+            _sound = gameObject.AddComponent<TestSound>();
+            _sound.Init(GetComponent<TestPattern>().Flash, HasFlag("-sscr-tone"), interactive ? 0.5f : 0.05f);
+            if (interactive)
             {
                 gameObject.AddComponent<TestButtons>().Init(this, _camera);
                 return;
@@ -64,9 +76,53 @@ namespace SunShine.CameraRecorder.TestApp
             Application.Quit(exitCode);
         }
 
+        public RecorderSettings Settings(string path) => new RecorderSettings { OutputPath = path, RecordAudio = _audio };
+
+        /// <summary>Audio setups that a game may have. Each changes something at 3 s and maybe at 5 s.</summary>
+        void Scenario(string scenario, int step)
+        {
+            var listener = _camera.GetComponent<AudioListener>();
+            switch (scenario)
+            {
+                case "nolistener": // none at first, then one appears
+                    if (step < 2) listener.enabled = step == 1;
+                    break;
+                case "swap":
+                    if (step != 1) break;
+                    Destroy(listener);
+                    new GameObject("Second Listener").AddComponent<AudioListener>();
+                    break;
+                case "listenerpause":
+                    AudioListener.pause = step == 1;
+                    break;
+                case "bypass":
+                    _sound.Source.bypassListenerEffects = step == 1;
+                    break;
+                case "volume":
+                    AudioListener.volume = step == 1 ? 0.25f : 1;
+                    break;
+                case "devicereset": // same path as plugging in other headphones
+                    if (step == 0) break;
+                    AudioConfiguration audio = AudioSettings.GetConfiguration();
+                    audio.sampleRate = step == 1 ? 44100 : 48000;
+                    AudioSettings.Reset(audio);
+                    if (HasFlag("-sscr-tone")) _sound.Source.Play();
+                    break;
+            }
+        }
+
         async Task Record(double seconds, string path)
         {
-            using var recorder = new CameraRecorder(new RecorderSettings { OutputPath = path });
+            using var recorder = new CameraRecorder(Settings(path));
+            string scenario = Option("-sscr-scenario");
+            string[] pause = Option("-sscr-pause")?.Split(',');
+            double pauseAt = pause == null ? double.MaxValue : double.Parse(pause[0]);
+            double pauseLength = pause == null ? 0 : double.Parse(pause[1]);
+            bool paused = false;
+            int step = 0;
+            Scenario(scenario, 0);
+
+            int audioRate = AudioSettings.outputSampleRate;
             var clock = Stopwatch.StartNew();
             recorder.Start(_camera);
             double startMs = clock.Elapsed.TotalMilliseconds;
@@ -78,6 +134,19 @@ namespace SunShine.CameraRecorder.TestApp
                 double now = clock.Elapsed.TotalSeconds;
                 worst = Math.Max(worst, now - last);
                 last = now;
+
+                if (step < 1 && now >= 3 || step == 1 && now >= 5) Scenario(scenario, ++step);
+                if (!paused && now >= pauseAt && now < pauseAt + pauseLength)
+                {
+                    recorder.Pause();
+                    paused = true;
+                }
+                if (paused && now >= pauseAt + pauseLength)
+                {
+                    recorder.Resume();
+                    paused = false;
+                    pauseAt = double.MaxValue;
+                }
             }
 
             Task<string> stop = recorder.StopAsync();
@@ -87,7 +156,11 @@ namespace SunShine.CameraRecorder.TestApp
             Debug.Log("SSCR_RESULT: " + JsonUtility.ToJson(new RecordResult
             {
                 path = output,
-                realSeconds = real,
+                realSeconds = real - pauseLength,
+                audioFrames = recorder.AudioFramesWritten,
+                audioLost = recorder.AudioFramesLost,
+                audioSilent = recorder.AudioFramesSilent,
+                audioRate = audioRate,
                 startCallMs = startMs,
                 worstFrameMs = worst * 1000,
                 captured = recorder.CapturedFrames,
@@ -103,7 +176,7 @@ namespace SunShine.CameraRecorder.TestApp
             for (int i = 1; i <= count; i++)
             {
                 string path;
-                using (var recorder = new CameraRecorder(new RecorderSettings()))
+                using (var recorder = new CameraRecorder(Settings(null)))
                 {
                     recorder.Start(_camera);
                     await Task.Delay(2000);
@@ -122,7 +195,7 @@ namespace SunShine.CameraRecorder.TestApp
             string NewPath(string file) => Path.Combine(folder, file + ".mp4");
 
             // Start twice.
-            using (var recorder = new CameraRecorder(new RecorderSettings { OutputPath = NewPath("start_twice") }))
+            using (var recorder = new CameraRecorder(Settings(NewPath("start_twice"))))
             {
                 recorder.Start(_camera);
                 await Task.Delay(500);
@@ -132,7 +205,7 @@ namespace SunShine.CameraRecorder.TestApp
             }
 
             // Stop before the first frame.
-            using (var recorder = new CameraRecorder(new RecorderSettings { OutputPath = NewPath("no_frames") }))
+            using (var recorder = new CameraRecorder(Settings(NewPath("no_frames"))))
             {
                 recorder.Start(_camera);
                 Check(await CodeOf(recorder.StopAsync()) == RecorderErrorCode.NoFrames, "immediate stop reports NoFrames");
@@ -145,7 +218,7 @@ namespace SunShine.CameraRecorder.TestApp
             // Dispose while recording, while starting and while stopping.
             foreach (int delay in new[] { 0, 500 })
             {
-                var recorder = new CameraRecorder(new RecorderSettings { OutputPath = NewPath("dispose_" + delay) });
+                var recorder = new CameraRecorder(Settings(NewPath("dispose_" + delay)));
                 recorder.Start(_camera);
                 if (delay > 0) await Task.Delay(delay);
                 recorder.Dispose();
@@ -153,7 +226,7 @@ namespace SunShine.CameraRecorder.TestApp
                 Check(!File.Exists(NewPath("dispose_" + delay)), $"dispose after {delay} ms leaves no file");
                 Check(recorder.State == RecorderState.Disposed, $"dispose after {delay} ms ends as Disposed");
             }
-            var stopping = new CameraRecorder(new RecorderSettings { OutputPath = NewPath("dispose_stopping") });
+            var stopping = new CameraRecorder(Settings(NewPath("dispose_stopping")));
             stopping.Start(_camera);
             await Task.Delay(500);
             Task<string> pending = stopping.StopAsync();
@@ -162,14 +235,26 @@ namespace SunShine.CameraRecorder.TestApp
             await Task.Delay(500);
             Check(!File.Exists(NewPath("dispose_stopping")), "dispose while stopping leaves no file");
 
+            // Dispose at many different moments, so that some hit a running audio callback.
+            for (int i = 0; i < 20; i++)
+            {
+                var recorder = new CameraRecorder(Settings(NewPath("dispose_many_" + i)));
+                recorder.Start(_camera);
+                await Task.Delay(40 + i * 7);
+                recorder.Dispose();
+            }
+            await Task.Delay(500);
+            Check(Directory.GetFiles(folder, "dispose_many_*").Length == 0, "20 quick starts and disposes leave no file");
+            Check(_camera.GetComponent<AudioTap>() == null, "no hidden audio component is left behind");
+
             // An existing file is kept.
             File.WriteAllText(NewPath("existing"), "keep");
-            using (var recorder = new CameraRecorder(new RecorderSettings { OutputPath = NewPath("existing") }))
+            using (var recorder = new CameraRecorder(Settings(NewPath("existing"))))
                 Check(CodeOf(() => recorder.Start(_camera)) == RecorderErrorCode.OutputFileExists, "existing file is refused");
             Check(File.ReadAllText(NewPath("existing")) == "keep", "existing file is untouched");
 
             // Pause removes time.
-            using (var recorder = new CameraRecorder(new RecorderSettings { OutputPath = NewPath("pause") }))
+            using (var recorder = new CameraRecorder(Settings(NewPath("pause"))))
             {
                 recorder.Start(_camera);
                 await Task.Delay(1000);
@@ -187,7 +272,7 @@ namespace SunShine.CameraRecorder.TestApp
             Camera extra = new GameObject("Extra Camera").AddComponent<Camera>();
             extra.CopyFrom(_camera);
             extra.targetTexture = texture;
-            using (var recorder = new CameraRecorder(new RecorderSettings { OutputPath = NewPath("texture") }))
+            using (var recorder = new CameraRecorder(Settings(NewPath("texture"))))
             {
                 recorder.Start(texture);
                 await Task.Delay(1500);
@@ -195,7 +280,7 @@ namespace SunShine.CameraRecorder.TestApp
             }
 
             // The source disappears while recording.
-            using (var recorder = new CameraRecorder(new RecorderSettings { OutputPath = NewPath("destroyed") }))
+            using (var recorder = new CameraRecorder(Settings(NewPath("destroyed"))))
             {
                 recorder.Start(extra);
                 await Task.Delay(500);

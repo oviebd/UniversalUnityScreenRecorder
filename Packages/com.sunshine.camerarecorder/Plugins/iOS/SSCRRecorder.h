@@ -6,6 +6,10 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
+#include <memory>
+
+class SSCRAudioRing;
+
 // Same values as BackendState in IRecorderBackend.cs.
 typedef NS_ENUM(int32_t, SSCRState) {
     SSCRStateNone = 0,
@@ -33,6 +37,9 @@ typedef struct {
     int32_t height;
     int32_t frameRate;
     int32_t videoBitrate;
+    int32_t recordAudio;
+    int32_t audioBitrate;
+    int32_t audioSampleRate;
 } SSCRConfig;
 
 typedef struct {
@@ -40,6 +47,9 @@ typedef struct {
     int32_t errorCode;
     int64_t framesWritten;
     int64_t framesDropped;
+    int64_t audioFramesWritten;
+    int64_t audioFramesLost;
+    int64_t audioFramesSilent;
 } SSCRStatus;
 
 typedef NS_ENUM(int32_t, SSCRFrameRequest) {
@@ -68,6 +78,12 @@ typedef NS_ENUM(int32_t, SSCRFrameRequest) {
 
 /// Render thread. Adds the texture copy to Unity's command buffer, which must not be committed yet.
 - (void)encodeFrameAt:(int64_t)timestampNs commandBuffer:(id<MTLCommandBuffer>)commandBuffer;
+
+/// Where the audio thread puts sound. Null when audio is not recorded.
+- (std::shared_ptr<SSCRAudioRing>)audioRing;
+
+/// From now on, recorded time starts at this value and runs or stands still.
+- (void)setClock:(int64_t)elapsedNs running:(BOOL)running;
 
 /// Finishes the file once in-flight frames have arrived. A negative time means "after the last frame".
 - (void)stopAt:(int64_t)endNs;

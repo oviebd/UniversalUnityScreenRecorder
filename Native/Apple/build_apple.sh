@@ -17,11 +17,14 @@ if [ -z "$headers" ]; then echo "Unity plugin headers not found under $contents"
 bundle="$plugins/macOS/SSCameraRecorder.bundle"
 mkdir -p "$bundle/Contents/MacOS"
 
+# Move the finished file into place: an open editor may still have the old one loaded.
+binary="$(mktemp)"
 xcrun -sdk macosx clang++ -bundle -std=c++17 -fobjc-arc -O2 -Wall -Wextra -Werror \
   -fvisibility=hidden -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 \
   -isystem "$headers" "$here/SSCRRecorder.mm" "$here/SSCRPlugin.mm" \
-  -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework Metal \
-  -o "$bundle/Contents/MacOS/SSCameraRecorder"
+  -framework Foundation -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework CoreVideo -framework Metal \
+  -o "$binary"
+mv -f "$binary" "$bundle/Contents/MacOS/SSCameraRecorder"
 
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -32,7 +35,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.sunshine.camerarecorder.macos</string>
   <key>CFBundleName</key><string>SSCameraRecorder</string>
   <key>CFBundlePackageType</key><string>BNDL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
 </dict>
@@ -41,7 +44,7 @@ PLIST
 codesign --force --sign - "$bundle"
 
 mkdir -p "$plugins/iOS"
-for file in SSCRRecorder.h SSCRRecorder.mm SSCRPlugin.mm; do
+for file in SSCRAudioRing.h SSCRAudioTimeline.h SSCRRecorder.h SSCRRecorder.mm SSCRPlugin.mm; do
   { echo "// GENERATED COPY of Native/Apple/$file. Do not edit."; cat "$here/$file"; } > "$plugins/iOS/$file"
 done
 

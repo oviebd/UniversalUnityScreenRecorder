@@ -25,7 +25,7 @@ PluginImporter:
       enabled: 1
       settings:
         CompileFlags: -fobjc-arc -fobjc-exceptions
-        FrameworkDependencies: AVFoundation;CoreMedia;CoreVideo;Metal;UIKit;
+        FrameworkDependencies: AVFoundation;AudioToolbox;CoreMedia;CoreVideo;Metal;UIKit;
     tvOS:
       enabled: 1
       settings: {}

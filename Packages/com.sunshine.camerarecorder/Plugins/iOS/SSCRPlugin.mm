@@ -3,8 +3,13 @@
 // Shared by iOS and macOS. Edit only in Native/Apple, then run build_apple.sh.
 #import "SSCRRecorder.h"
 
+#include "SSCRAudioRing.h"
+
+#include <atomic>
 #include <mutex>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 #include <unordered_map>
 
 #include "IUnityGraphics.h"
@@ -28,16 +33,56 @@ struct Slot {
 
 const int kSlotCount = 32;
 
+// The audio thread reaches a ring through a fixed table, without locks. A handle holds the entry's
+// index and a counter, so a late callback cannot write into a newer recording. A ring is released
+// only when no callback is inside `users`.
+struct AudioSink {
+    std::atomic<int> handle{0};
+    std::atomic<int> users{0};
+    std::shared_ptr<SSCRAudioRing> ring;
+    bool taken = false;  // guarded by g_mutex
+};
+
+const int kSinkCount = 16;
+AudioSink g_sinks[kSinkCount];
+
 std::mutex g_mutex;  // guards g_slots, g_recorders and g_nextId
 Slot g_slots[kSlotCount];
 std::unordered_map<int, SSCRRecorder *> g_recorders;
 int g_nextId = 1;
+int g_nextSink = 1;
+std::unordered_map<int, int> g_sinkOfSession;  // guarded by g_mutex
 IUnityGraphicsMetalV1 *g_metal = nullptr;
 
 SSCRRecorder *Find(int session) {
     std::lock_guard<std::mutex> lock(g_mutex);
     auto it = g_recorders.find(session);
     return it == g_recorders.end() ? nil : it->second;
+}
+
+/// Call with g_mutex held. Returns 0 when every sink is in use.
+int OpenSink(std::shared_ptr<SSCRAudioRing> ring) {
+    for (int i = 0; i < kSinkCount; i++) {
+        AudioSink &sink = g_sinks[i];
+        if (sink.taken) continue;
+        sink.taken = true;
+        sink.ring = std::move(ring);
+        int handle = (g_nextSink++ & 0xFFFFFF) * kSinkCount + i;
+        sink.handle.store(handle);
+        return handle;
+    }
+    return 0;
+}
+
+void CloseSink(int handle) {
+    AudioSink &sink = g_sinks[handle % kSinkCount];
+    sink.handle.store(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        while (sink.users.load() != 0) usleep(1000);
+        std::lock_guard<std::mutex> lock(g_mutex);
+        sink.ring.reset();
+        sink.taken = false;
+    });
 }
 
 Slot TakeSlot(int index) {
@@ -102,6 +147,14 @@ SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *te
         int session;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
+            if (recorder.audioRing) {
+                int sink = OpenSink(recorder.audioRing);
+                if (!sink) {
+                    *errorCode = SSCRErrorEncoderSetupFailed;
+                    return 0;
+                }
+                g_sinkOfSession[g_nextId] = sink;
+            }
             session = g_nextId++;
             g_recorders[session] = recorder;
         }
@@ -133,22 +186,50 @@ SSCR_EXPORT void SSCR_AbortFrame(int slotIndex) { [TakeSlot(slotIndex).recorder 
 
 SSCR_EXPORT void SSCR_Stop(int session, int64_t endNs) { [Find(session) stopAt:endNs]; }
 
+SSCR_EXPORT void SSCR_SetClock(int session, int64_t elapsedNs, int running) {
+    [Find(session) setClock:elapsedNs running:running != 0];
+}
+
+/// Returns the handle for SSCR_WriteAudio, or 0 when the session records no audio.
+SSCR_EXPORT int SSCR_GetAudioSink(int session) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    auto it = g_sinkOfSession.find(session);
+    return it == g_sinkOfSession.end() ? 0 : it->second;
+}
+
+/// Audio thread. Does not lock, wait or allocate. A handle that is no longer valid does nothing.
+SSCR_EXPORT void SSCR_WriteAudio(int handle, const float *data, int frames, int channels, int sampleRate) {
+    if (handle <= 0) return;
+    AudioSink &sink = g_sinks[handle % kSinkCount];
+    sink.users.fetch_add(1);
+    if (sink.handle.load() == handle)
+        sink.ring->Write(data, frames, channels, sampleRate, (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+    sink.users.fetch_sub(1);
+}
+
 /// Forgets the session. Cancels it first if the file is not complete.
 SSCR_EXPORT void SSCR_Release(int session) {
     SSCRRecorder *recorder;
+    int sink = 0;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
+        auto open = g_sinkOfSession.find(session);
+        if (open != g_sinkOfSession.end()) {
+            sink = open->second;
+            g_sinkOfSession.erase(open);
+        }
         auto it = g_recorders.find(session);
         if (it == g_recorders.end()) return;
         recorder = it->second;
         g_recorders.erase(it);
     }
+    if (sink) CloseSink(sink);
     [recorder cancel];
 }
 
 SSCR_EXPORT void SSCR_GetStatus(int session, SSCRStatus *status) {
     SSCRRecorder *recorder = Find(session);
-    *status = recorder ? [recorder status] : (SSCRStatus){SSCRStateNone, SSCRErrorNone, 0, 0};
+    *status = recorder ? [recorder status] : (SSCRStatus){SSCRStateNone, SSCRErrorNone, 0, 0, 0, 0, 0};
 }
 
 /// Copies UTF-8 text without a terminator and returns its length in bytes.

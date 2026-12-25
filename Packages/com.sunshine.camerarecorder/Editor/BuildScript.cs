@@ -142,7 +142,7 @@ namespace SunShine.CameraRecorder.Editor
                 importer.SetCompatibleWithPlatform(BuildTarget.StandaloneOSX, true);
                 importer.SetPlatformData(BuildTarget.StandaloneOSX, "CPU", "AnyCPU");
             });
-            foreach (string file in new[] { "SSCRRecorder.h", "SSCRRecorder.mm", "SSCRPlugin.mm" })
+            foreach (string file in new[] { "SSCRAudioRing.h", "SSCRAudioTimeline.h", "SSCRRecorder.h", "SSCRRecorder.mm", "SSCRPlugin.mm" })
             {
                 Configure("iOS/" + file, importer =>
                 {
@@ -152,7 +152,7 @@ namespace SunShine.CameraRecorder.Editor
                     // Unity's Xcode project disables exceptions, but AVAssetWriter throws on some errors.
                     importer.SetPlatformData(BuildTarget.iOS, "CompileFlags", "-fobjc-arc -fobjc-exceptions");
                     importer.SetPlatformData(BuildTarget.iOS, "FrameworkDependencies",
-                        "AVFoundation;CoreMedia;CoreVideo;Metal;UIKit;");
+                        "AVFoundation;AudioToolbox;CoreMedia;CoreVideo;Metal;UIKit;");
                 });
             }
         }

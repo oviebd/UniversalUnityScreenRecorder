@@ -21,12 +21,17 @@ namespace SunShine.CameraRecorder
         static readonly ProfilerMarker s_submitMarker = new ProfilerMarker("SSCR.Submit");
         static readonly ProfilerMarker s_pollMarker = new ProfilerMarker("SSCR.Poll");
 
+        const double ListenerSearchInterval = 0.5;
+
         readonly RecorderSettings _settings;
         readonly Func<IRecorderBackend> _createBackend;
         readonly Func<double> _now;
         readonly bool _useDriver;
 
         IRecorderBackend _backend;
+        AudioTap _audioTap;
+        double _nextListenerSearch;
+        bool _warnedAboutListener;
         CommandBuffer _commands;
         Camera _camera;
         RenderTexture _source;
@@ -67,6 +72,11 @@ namespace SunShine.CameraRecorder
 
         /// <summary>Frames never offered because the game ran slower than the recording rate.</summary>
         internal long MissedFrames => _clock.MissedFrames;
+
+        /// <summary>Audio counters of the current or last file, in samples per channel.</summary>
+        internal long AudioFramesWritten { get; private set; }
+        internal long AudioFramesLost { get; private set; }
+        internal long AudioFramesSilent { get; private set; }
 
         /// <summary>Recorded time without pauses, in seconds.</summary>
         internal double ElapsedSeconds => _clock.Elapsed(_now());
@@ -116,7 +126,7 @@ namespace SunShine.CameraRecorder
                 case RecorderState.Recording:
                 case RecorderState.Paused:
                     State = RecorderState.Stopping;
-                    _backend.Stop(_clock.Elapsed(_now()));
+                    StopBackend();
                     return _completion.Task;
                 case RecorderState.Stopping:
                     return _completion.Task;
@@ -185,21 +195,30 @@ namespace SunShine.CameraRecorder
             _systemPaused = false;
             _completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             _clock.Start(_now(), _settings.FrameRate);
+            _backend.SetClock(0, true);
             State = RecorderState.Recording;
+            _nextListenerSearch = 0;
+            _warnedAboutListener = false;
+            AudioFramesWritten = AudioFramesLost = AudioFramesSilent = 0;
+            FollowAudioListener();
             if (_useDriver) RecorderDriver.Add(this);
         }
 
         BackendConfig BuildConfig()
         {
-            if (_settings.RecordAudio)
-                throw new RecorderException(RecorderErrorCode.NotSupported,
-                    "Audio recording is not supported yet. Set RecordAudio to false.");
             if (_settings.FrameRate < 1 || _settings.FrameRate > 240)
                 throw new RecorderException(RecorderErrorCode.InvalidSettings,
                     $"FrameRate must be between 1 and 240, but is {_settings.FrameRate}.");
             if (_settings.VideoBitrate <= 0)
                 throw new RecorderException(RecorderErrorCode.InvalidSettings,
                     $"VideoBitrate must be positive, but is {_settings.VideoBitrate}.");
+            if (_settings.RecordAudio && _settings.AudioBitrate <= 0)
+                throw new RecorderException(RecorderErrorCode.InvalidSettings,
+                    $"AudioBitrate must be positive, but is {_settings.AudioBitrate}.");
+            int sampleRate = _settings.RecordAudio ? AudioSettings.outputSampleRate : 0;
+            if (_settings.RecordAudio && sampleRate <= 0)
+                throw new RecorderException(RecorderErrorCode.NotSupported,
+                    "RecordAudio needs Unity's audio system, which is disabled in this project.");
 
             return new BackendConfig
             {
@@ -207,6 +226,9 @@ namespace SunShine.CameraRecorder
                 Height = EvenSize(_settings.Height, nameof(_settings.Height)),
                 FrameRate = _settings.FrameRate,
                 VideoBitrate = _settings.VideoBitrate,
+                RecordAudio = _settings.RecordAudio,
+                AudioBitrate = _settings.AudioBitrate,
+                AudioSampleRate = sampleRate,
                 OutputPath = ResolveOutputPath(_settings.OutputPath)
             };
         }
@@ -347,6 +369,10 @@ namespace SunShine.CameraRecorder
                 BackendStatus status = _backend.GetStatus();
                 _framesWritten = status.FramesWritten;
                 _framesDropped = status.FramesDropped;
+                AudioFramesWritten = status.AudioFramesWritten;
+                AudioFramesLost = status.AudioFramesLost;
+                AudioFramesSilent = status.AudioFramesSilent;
+                if (IsActive) FollowAudioListener();
 
                 switch (status.State)
                 {
@@ -357,6 +383,8 @@ namespace SunShine.CameraRecorder
                         RecorderState final = State == RecorderState.Stopping
                             ? RecorderState.Stopped
                             : RecorderState.Interrupted;
+                        if (AudioFramesLost > 0)
+                            Debug.LogWarning($"[CameraRecorder] {AudioFramesLost} audio samples were lost and replaced by silence.");
                         ReleaseResources();
                         State = final;
                         _completion.TrySetResult(_outputPath);
@@ -392,13 +420,52 @@ namespace SunShine.CameraRecorder
                 _clock.Resume(_now());
                 State = RecorderState.Recording;
             }
+            _backend.SetClock(_clock.Elapsed(_now()), State == RecorderState.Recording);
         }
 
         void Interrupt(string reason)
         {
             Debug.LogWarning($"[CameraRecorder] Recording ended early: {reason}");
             State = RecorderState.Interrupted;
-            _backend.Stop(_clock.Elapsed(_now()));
+            StopBackend();
+        }
+
+        void StopBackend()
+        {
+            double elapsed = _clock.Elapsed(_now());
+            _backend.SetClock(elapsed, false);
+            _backend.Stop(elapsed);
+        }
+
+        /// <summary>
+        /// Keeps the tap on the listener that is active now. While one works, this only checks it.
+        /// </summary>
+        void FollowAudioListener()
+        {
+            if (!_settings.RecordAudio || _audioTap != null && _audioTap.IsListening) return;
+            double now = _now();
+            if (now < _nextListenerSearch) return;
+            _nextListenerSearch = now + ListenerSearchInterval;
+
+            DetachAudioTap();
+#pragma warning disable 618 // The replacement does not exist in Unity 2022.3.
+            AudioListener[] listeners = UnityEngine.Object.FindObjectsByType<AudioListener>(FindObjectsSortMode.None);
+#pragma warning restore 618
+            foreach (AudioListener listener in listeners)
+            {
+                if (!listener.isActiveAndEnabled) continue;
+                _audioTap = AudioTap.Attach(listener, _backend);
+                return;
+            }
+            if (_warnedAboutListener) return;
+            _warnedAboutListener = true;
+            Debug.LogWarning("[CameraRecorder] No active AudioListener found. The recording is silent until there is one.");
+        }
+
+        void DetachAudioTap()
+        {
+            if (_audioTap != null) _audioTap.Detach();
+            _audioTap = null;
         }
 
         void RequireActive(string action)
@@ -418,6 +485,7 @@ namespace SunShine.CameraRecorder
         void ReleaseResources()
         {
             if (_useDriver) RecorderDriver.Remove(this);
+            DetachAudioTap();
             _backend?.Dispose();
             _backend = null;
             _commands?.Release();

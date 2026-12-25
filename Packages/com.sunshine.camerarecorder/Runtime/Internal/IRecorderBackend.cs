@@ -31,6 +31,10 @@ namespace SunShine.CameraRecorder
         public RecorderErrorCode ErrorCode;
         public long FramesWritten;
         public long FramesDropped;
+        public long AudioFramesWritten;
+        public long AudioFramesLost;
+        /// <summary>Silence written because no sound arrived.</summary>
+        public long AudioFramesSilent;
     }
 
     internal struct BackendConfig
@@ -39,11 +43,15 @@ namespace SunShine.CameraRecorder
         public int Height;
         public int FrameRate;
         public int VideoBitrate;
+        public bool RecordAudio;
+        public int AudioBitrate;
+        public int AudioSampleRate;
         public string OutputPath;
     }
 
     /// <summary>
-    /// One platform encoder. Every member is called on the main thread and none may block.
+    /// One platform encoder. Every member except WriteAudio is called on the main thread, and none
+    /// may block.
     /// A backend instance handles a single recording.
     /// </summary>
     internal interface IRecorderBackend : IDisposable
@@ -59,6 +67,12 @@ namespace SunShine.CameraRecorder
 
         /// <summary>Gives a reserved frame back, for example when rendering threw.</summary>
         void AbortFrame();
+
+        /// <summary>Tells the audio side that recorded time is at this value and runs or stands still.</summary>
+        void SetClock(double elapsed, bool running);
+
+        /// <summary>Audio thread. Must not lock or allocate. May still be called after Dispose.</summary>
+        void WriteAudio(float[] samples, int channels, int sampleRate);
 
         void Stop(double endTimestamp);
 

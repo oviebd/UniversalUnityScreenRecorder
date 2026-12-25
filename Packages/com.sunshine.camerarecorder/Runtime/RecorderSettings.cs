@@ -18,8 +18,14 @@ namespace SunShine.CameraRecorder
         /// <summary>Average video bitrate in bits per second.</summary>
         public int VideoBitrate = 8_000_000;
 
-        /// <summary>Not supported yet. Starting with this set to true throws.</summary>
+        /// <summary>
+        /// Records what the scene's active AudioListener hears, as stereo AAC. The microphone and
+        /// audio plugins that bypass Unity's mixer are not included.
+        /// </summary>
         public bool RecordAudio = false;
+
+        /// <summary>Audio bitrate in bits per second.</summary>
+        public int AudioBitrate = 128_000;
 
         /// <summary>
         /// Full path of the MP4 to create. When empty, a timestamped file is created under
