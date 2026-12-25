@@ -244,7 +244,8 @@ private:
     SSCRCom<IMFSample> _held;
     int64_t _heldNs = 0;
     std::deque<SSCRCom<IMFSample>> _early;  // converted while the encoder was still opening
-    int64_t _firstWrittenNs = 0;
+    int64_t _firstNs = 0;  // times of the first two frames in the file
+    int64_t _secondNs = -1;
 
     // Writer thread.
     SSCRCom<IMFByteStream> _file;

@@ -85,6 +85,12 @@ bool WantsSoftwareEncoder() {
     return GetEnvironmentVariableA("SSCR_SOFTWARE_ENCODER", value, sizeof(value)) == 1 && value[0] == '1';
 }
 
+/// Test aid: SSCR_BFRAMES=1 lets the encoder use B-frames, as if it ignored our wish.
+bool WantsBFrames() {
+    char value[4] = "";
+    return GetEnvironmentVariableA("SSCR_BFRAMES", value, sizeof(value)) == 1 && value[0] == '1';
+}
+
 void NameThread(const wchar_t *name) {
     // Not in every Windows 10 version.
     using Function = HRESULT(WINAPI *)(HANDLE, PCWSTR);
@@ -207,7 +213,27 @@ SSCRRecorder::SSCRRecorder(const SSCRConfig &config, std::string path, ID3D11Dev
     if (config.recordAudio) _ring = std::make_shared<SSCRAudioRing>((int64_t)config.audioSampleRate * kRingSeconds);
 }
 
-SSCRRecorder::~SSCRRecorder() = default;
+SSCRRecorder::~SSCRRecorder() {
+    if (!_device) return;
+    // Direct3D really frees textures and views only when the commands that used them are flushed.
+    _held.Reset();
+    _early.clear();
+    CloseSinkWriter();
+    _vertexShader.Reset();
+    _lumaShader.Reset();
+    _chromaShader.Reset();
+    for (Buffer &buffer : _buffers) buffer = Buffer();
+    if (_context) {
+        _context->ClearState();
+        _context->Flush();
+        _context.Reset();
+    }
+    // Shows in the log whether something still holds on to our device.
+    ID3D11Device *device = _device.Get();
+    device->AddRef();
+    _device.Reset();
+    Log(Format("released, %lu references to the device left", device->Release()));
+}
 
 void SSCRRecorder::Start() {
     std::thread([self = shared_from_this()] { self->RunWriter(); }).detach();
@@ -555,14 +581,17 @@ bool SSCRRecorder::WriteHeldFrame(int64_t endNs) {
 }
 
 bool SSCRRecorder::WriteSample(IMFSample *sample) {
+    LONGLONG time = 0;
+    sample->GetSampleTime(&time);
     HRESULT result = _writer->WriteSample(_videoStream, sample);
     if (FAILED(result)) return DeviceProblem(SSCRErrorEncodingFailed, "Encoding a video frame", result);
     std::lock_guard<std::mutex> lock(_mutex);
     if (++_written == 1) {
-        LONGLONG time = 0;
-        sample->GetSampleTime(&time);
-        _firstWrittenNs = time * 100;
-        Log(Format("first video frame written, recorded at %.4f s", (double)_firstWrittenNs / 1e9));
+        _firstNs = time * 100;
+        Log("first video frame written");
+    } else if (_written == 2) {
+        _secondNs = time * 100;
+        Log(Format("second video frame written, recorded at %.4f s", (double)_secondNs / 1e9));
     }
     return true;
 }
@@ -805,7 +834,7 @@ std::string SSCRRecorder::OpenVideoStream(bool hardware) {
     if (SUCCEEDED(result)) result = api.createAttributes(encoder.Put(), 2);
     if (SUCCEEDED(result)) result = encoder->SetUINT32(CODECAPI_AVEncMPVGOPSize, keyFrames);
     // Because of B-frames, the MP4 writer would show every picture one frame late.
-    if (SUCCEEDED(result)) result = encoder->SetUINT32(CODECAPI_AVEncMPVDefaultBPictureCount, 0);
+    if (SUCCEEDED(result) && !WantsBFrames()) result = encoder->SetUINT32(CODECAPI_AVEncMPVDefaultBPictureCount, 0);
     if (FAILED(result)) return Failed("Describing the video", result);
     result = _writer->SetInputMediaType(_videoStream, input.Get(), encoder.Get());
     if (FAILED(result)) {
@@ -922,7 +951,7 @@ void SSCRRecorder::CorrectFile() {
     if (!moov.empty() && read(at, moov.data(), (DWORD)size)) {
         SSCRMp4Fix fix(std::move(moov));
         // Only the last box can grow.
-        if (!fix.Apply(_firstWrittenNs, at + size == end.QuadPart)) {
+        if (!fix.Apply(_firstNs, _secondNs, at + size == end.QuadPart)) {
             outcome = "nothing to do";
         } else {
             // The new end is written first. If the disk is full, the file stays as it was.

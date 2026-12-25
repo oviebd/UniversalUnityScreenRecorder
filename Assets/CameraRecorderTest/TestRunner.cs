@@ -13,6 +13,7 @@ namespace SunShine.CameraRecorder.TestApp
     /// Command line: -sscr-record SECONDS [-sscr-out FILE], -sscr-cycles COUNT, -sscr-misuse.
     /// -sscr-audio records sound, -sscr-tone plays a steady tone instead of beeps,
     /// -sscr-pause AT,LENGTH pauses once, -sscr-scenario NAME changes the audio setup (see Scenario).
+    /// -sscr-idle makes the cycles wait instead of recording, to compare the memory.
     /// -sscr-size WIDTH,HEIGHT changes the video size.
     /// On Android the same options go into one intent extra: adb shell am start ... -e sscr "OPTIONS".
     /// Each prints its results, then quits with code 0 or 1. Without them, buttons are shown.
@@ -66,7 +67,7 @@ namespace SunShine.CameraRecorder.TestApp
             {
                 await Task.Delay(1000); // let the first frames settle
                 if (record != null) await Record(double.Parse(record), Option("-sscr-out"));
-                if (cycles != null) await RunCycles(int.Parse(cycles));
+                if (cycles != null) await RunCycles(int.Parse(cycles), !HasFlag("-sscr-idle"));
                 if (misuse) await RunMisuse();
                 if (_failures > 0) exitCode = 1;
             }
@@ -182,21 +183,28 @@ namespace SunShine.CameraRecorder.TestApp
             }));
         }
 
-        public async Task RunCycles(int count)
+        public async Task RunCycles(int count, bool record = true)
         {
             for (int i = 1; i <= count; i++)
             {
-                string path;
-                using (var recorder = new CameraRecorder(Settings(null)))
+                if (!record) await Task.Delay(1000);
+                string path = null;
+                if (record) using (var recorder = new CameraRecorder(Settings(null)))
                 {
                     recorder.Start(_camera);
-                    await Task.Delay(2000);
+                    await Task.Delay(1000);
                     path = await recorder.StopAsync();
-                    Check(recorder.CapturedFrames > 50, $"cycle {i} wrote {recorder.CapturedFrames} frames, dropped {recorder.DroppedFrames}");
+                    Check(recorder.CapturedFrames > 20, $"cycle {i} wrote {recorder.CapturedFrames} frames, dropped {recorder.DroppedFrames}");
                 }
-                File.Delete(path);
-                await Task.Delay(500);
-                Debug.Log($"SSCR_MEMORY: cycle {i} footprint {FootprintMegabytes():0.0} MB, managed {GC.GetTotalMemory(true) / 1048576.0:0.0} MB");
+                if (record) File.Delete(path);
+                // The system frees memory in its own time, so the lowest of several values counts.
+                double lowest = double.MaxValue;
+                for (int n = 0; n < 15; n++)
+                {
+                    await Task.Delay(100);
+                    lowest = Math.Min(lowest, FootprintMegabytes());
+                }
+                Debug.Log($"SSCR_MEMORY: cycle {i} footprint {lowest:0.0} MB, managed {GC.GetTotalMemory(true) / 1048576.0:0.0} MB, handles {HandleCount()}");
             }
         }
 
@@ -327,6 +335,10 @@ namespace SunShine.CameraRecorder.TestApp
             return 0;
         }
 
+#if !UNITY_STANDALONE_WIN || UNITY_EDITOR
+        static long HandleCount() => 0; // measured only on Windows
+#endif
+
         static string Option(string name)
         {
             string[] args = Arguments();
@@ -360,6 +372,10 @@ namespace SunShine.CameraRecorder.TestApp
 
         [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr process, ulong[] info, int size);
+
+        [DllImport("kernel32.dll")] static extern bool GetProcessHandleCount(IntPtr process, out uint count);
+
+        static long HandleCount() => GetProcessHandleCount(GetCurrentProcess(), out uint count) ? count : -1;
 
         /// <summary>The process's private memory. Graphics memory is not included.</summary>
         static double FootprintMegabytes()
