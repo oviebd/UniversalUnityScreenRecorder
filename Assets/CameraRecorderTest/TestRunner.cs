@@ -254,8 +254,11 @@ namespace SunShine.CameraRecorder.TestApp
                 await Task.Delay(40 + i * 7);
                 recorder.Dispose();
             }
-            await Task.Delay(500);
-            Check(Directory.GetFiles(folder, "dispose_many_*").Length == 0, "20 quick starts and disposes leave no file");
+            // An encoder that is still opening deletes its file afterwards.
+            var cleanup = Stopwatch.StartNew();
+            while (Directory.GetFiles(folder, "dispose_many_*").Length > 0 && cleanup.Elapsed.TotalSeconds < 5) await Task.Delay(50);
+            Check(Directory.GetFiles(folder, "dispose_many_*").Length == 0,
+                $"20 quick starts and disposes leave no file ({cleanup.Elapsed.TotalSeconds:0.0} s)");
             Check(_camera.GetComponent<AudioTap>() == null, "no hidden audio component is left behind");
 
             // An existing file is kept.

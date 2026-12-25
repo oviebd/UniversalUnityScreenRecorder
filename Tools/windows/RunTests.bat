@@ -13,7 +13,7 @@ if exist results rd /s /q results
 mkdir results
 ver > results\summary.txt
 echo.
-echo  This takes about 4 minutes. A window opens and closes several times.
+echo  This takes about 5 minutes. A window opens and closes several times.
 echo  Please do not use the PC until this window says DONE.
 echo.
 call :run 1_video_and_sound  linear 60 "-sscr-record 30 -sscr-audio"
@@ -24,7 +24,7 @@ call :run 4_software_encoder linear 40 "-sscr-record 10 -sscr-audio"
 set SSCR_SOFTWARE_ENCODER=
 call :run 5_720p             linear 30 "-sscr-record 6 -sscr-size 1280,720"
 call :run 6_self_test        linear 90 "-sscr-misuse"
-call :run 7_ten_recordings   linear 90 "-sscr-cycles 10 -sscr-audio"
+call :run 7_25_recordings    linear 150 "-sscr-cycles 25 -sscr-audio"
 call :run 8_direct3d12_error linear 30 "-sscr-record 3 -force-d3d12"
 if exist results.zip del results.zip
 powershell -NoProfile -Command "Compress-Archive -Path 'results' -DestinationPath 'results.zip'"

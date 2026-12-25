@@ -2,6 +2,7 @@
 
 #include "SSCRAudioRing.h"
 #include "SSCRAudioTimeline.h"
+#include "SSCRMp4Fix.h"
 
 #include <codecapi.h>
 #include <d3dcompiler.h>
@@ -32,6 +33,8 @@ const int64_t kQueueWaitNs = 250 * kMs;
 // With this many the encoder is stuck.
 const uint64_t kMaxQueuedFrames = 60;
 const int64_t kStuckNs = 5 * kSecond;
+// Hardware encoders need up to half a second to open. Frames that wait for that, as NV12 textures.
+const size_t kMaxEarlyFrames = 30;
 
 // Same values as in Native/Apple/SSCRRecorder.mm, where they are explained.
 const int kRingSeconds = 3;
@@ -174,6 +177,13 @@ HRESULT DescribeVideo(IMFMediaType *type, const GUID &format, const SSCRConfig &
     return result;
 }
 
+HRESULT DescribeInput(IMFMediaType *type, const SSCRConfig &config) {
+    HRESULT result = DescribeVideo(type, MFVideoFormat_NV12, config);
+    if (SUCCEEDED(result)) result = type->SetUINT32(MF_MT_DEFAULT_STRIDE, (UINT32)config.width);
+    if (SUCCEEDED(result)) result = type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+    return result;
+}
+
 }  // namespace
 
 int64_t SSCRHostNow() {
@@ -229,6 +239,14 @@ bool SSCRRecorder::DeviceProblem(SSCRErrorCode code, const char *what, HRESULT r
 bool SSCRRecorder::Ended() {
     std::lock_guard<std::mutex> lock(_mutex);
     return _state == SSCRStateCancelled || _problemCode != SSCRErrorNone;
+}
+
+void SSCRRecorder::SetFlag(bool *flag, bool value) {
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        *flag = value;
+    }
+    _changed.notify_all();
 }
 
 // ---------------------------------------------------------------- Main thread
@@ -339,7 +357,7 @@ void SSCRRecorder::RunVideo() {
     }
 
     std::unique_lock<std::mutex> lock(_mutex);
-    while (_state != SSCRStateCancelled && _problemCode == SSCRErrorNone) {
+    while (_state != SSCRStateCancelled && _problemCode == SSCRErrorNone && !_discardEarly) {
         if (!_jobs.empty()) {
             Job job = _jobs.front();
             _jobs.pop_front();
@@ -347,11 +365,22 @@ void SSCRRecorder::RunVideo() {
             EncodeFrame(job);
             lock.lock();
         } else if (_state == SSCRStateFinishing) {
-            if (_inFlight == 0 || SSCRHostNow() > _stopHostNs + kFrameWaitNs) break;
+            const bool complete = _inFlight == 0 || SSCRHostNow() > _stopHostNs + kFrameWaitNs;
+            if (complete && (_encoderReady || _lastTimestampNs < 0)) break;
             _changed.wait_for(lock, std::chrono::milliseconds(10));
         } else {
             _changed.wait(lock);
         }
+    }
+    if (_discardEarly) {
+        // This thread is started again for the software encoder and takes over the waiting jobs.
+        _dropped += (int64_t)_early.size() + (_held ? 1 : 0);
+        _lastTimestampNs = -1;
+        lock.unlock();
+        _early.clear();
+        _held.Reset();
+        CoUninitialize();
+        return;
     }
     std::deque<Job> unused;
     unused.swap(_jobs);
@@ -369,6 +398,7 @@ void SSCRRecorder::RunVideo() {
     for (const Job &job : unused) EndFrame(job.buffer, true);
     if (finish) WriteHeldFrame(endNs);
     _held.Reset();
+    _early.clear();
     CoUninitialize();
 }
 
@@ -410,6 +440,10 @@ void SSCRRecorder::EncodeFrame(const Job &job) {
 /// Frames wait in the Sink Writer, which would accept any number of them.
 void SSCRRecorder::WaitForEncoder() {
     const int64_t start = SSCRHostNow();
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (!_encoderReady) return;
+    }
     while (!Ended()) {
         MF_SINK_WRITER_STATISTICS statistics = {};
         statistics.cb = sizeof(statistics);
@@ -501,11 +535,35 @@ bool SSCRRecorder::WriteHeldFrame(int64_t endNs) {
     if (!_held) return true;
     HRESULT result = _held->SetSampleTime(_heldNs / 100);
     if (SUCCEEDED(result)) result = _held->SetSampleDuration(std::max<int64_t>(1, endNs / 100 - _heldNs / 100));
-    if (SUCCEEDED(result)) result = _writer->WriteSample(_videoStream, _held.Get());
+    SSCRCom<IMFSample> sample = _held;
     _held.Reset();
     if (FAILED(result)) return DeviceProblem(SSCRErrorEncodingFailed, "Encoding a video frame", result);
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (!_encoderReady) {
+            if (_early.size() < kMaxEarlyFrames)
+                _early.push_back(sample);
+            else
+                _dropped++;
+            return true;
+        }
+    }
+    if (!_early.empty()) Log(Format("%d frames waited for the encoder", (int)_early.size()));
+    for (; !_early.empty(); _early.pop_front())
+        if (!WriteSample(_early.front().Get())) return false;
+    return WriteSample(sample.Get());
+}
+
+bool SSCRRecorder::WriteSample(IMFSample *sample) {
+    HRESULT result = _writer->WriteSample(_videoStream, sample);
+    if (FAILED(result)) return DeviceProblem(SSCRErrorEncodingFailed, "Encoding a video frame", result);
     std::lock_guard<std::mutex> lock(_mutex);
-    if (++_written == 1) Log("first video frame written");
+    if (++_written == 1) {
+        LONGLONG time = 0;
+        sample->GetSampleTime(&time);
+        _firstWrittenNs = time * 100;
+        Log(Format("first video frame written, recorded at %.4f s", (double)_firstWrittenNs / 1e9));
+    }
     return true;
 }
 
@@ -527,19 +585,31 @@ void SSCRRecorder::RunWriter() {
     }
 
     std::thread video;
-    if (started && OpenDevice() && OpenBuffers() && OpenConverter()) {
-        std::string hardware = WantsSoftwareEncoder() ? "skipped" : OpenSinkWriter(true);
+    if (started && OpenDevice() && OpenBuffers() && OpenConverter() && !Ended()) {
+        std::string hardware = WantsSoftwareEncoder() ? "skipped" : OpenHardwareFrames();
+        if (hardware.empty()) {
+            // Opening the encoder takes long, so frames are accepted and converted meanwhile.
+            Log("accepting frames");
+            video = std::thread([this] { RunVideo(); });
+            hardware = OpenSinkWriter(true);
+        }
         std::string problem = hardware;
         if (!problem.empty()) {
             Log("hardware encoder: " + hardware);
+            if (video.joinable()) {
+                SetFlag(&_discardEarly, true);
+                video.join();
+                SetFlag(&_discardEarly, false);
+            }
             CloseSinkWriter();
             if (_createdFile) DeleteFileW(Wide(_path).c_str());
             _createdFile = false;
-            problem = OpenSinkWriter(false);
+            if (!Ended()) problem = OpenSinkWriter(false);
         }
         if (problem.empty()) {
             Log(hardware.empty() ? "recording with GPU frames" : "recording with the software encoder");
-            video = std::thread([this] { RunVideo(); });
+            SetFlag(&_encoderReady, true);
+            if (!video.joinable()) video = std::thread([this] { RunVideo(); });
             WriteUntilDone();
         } else {
             Problem(SSCRErrorEncoderSetupFailed, Format("The encoder could not be opened. %s", problem.c_str()));
@@ -561,6 +631,7 @@ void SSCRRecorder::RunWriter() {
         keep = _state != SSCRStateCancelled && _problemCode == SSCRErrorNone;
     }
     if (!keep && _createdFile) DeleteFileW(Wide(_path).c_str());
+    if (keep) CorrectFile();
     for (Buffer &buffer : _buffers) {
         buffer.mutex.Reset();
         buffer.view.Reset();
@@ -654,18 +725,48 @@ bool SSCRRecorder::OpenConverter() {
     return SUCCEEDED(result) || DeviceProblem(SSCRErrorEncoderSetupFailed, "Building the color conversion", result);
 }
 
+/// Prepares NV12 textures that a hardware encoder can read.
+std::string SSCRRecorder::OpenHardwareFrames() {
+    const Api &api = GetApi();
+    UINT token = 0;
+    HRESULT result = api.createDeviceManager(&token, _deviceManager.Put());
+    if (SUCCEEDED(result)) result = _deviceManager->ResetDevice(_device.Get(), token);
+    if (FAILED(result)) return Failed("Sharing the graphics device with the encoder", result);
+
+    SSCRCom<IMFMediaType> type;
+    SSCRCom<IMFAttributes> usage;
+    result = api.createMediaType(type.Put());
+    if (SUCCEEDED(result)) result = DescribeInput(type.Get(), _config);
+    if (SUCCEEDED(result)) result = api.createAllocator(__uuidof(IMFVideoSampleAllocatorEx), _allocator.PutVoid());
+    if (SUCCEEDED(result)) result = _allocator->SetDirectXManager(_deviceManager.Get());
+    if (SUCCEEDED(result)) result = api.createAttributes(usage.Put(), 2);
+    if (SUCCEEDED(result)) result = usage->SetUINT32(MF_SA_D3D11_BINDFLAGS, D3D11_BIND_RENDER_TARGET);
+    if (SUCCEEDED(result)) result = usage->SetUINT32(MF_SA_D3D11_USAGE, D3D11_USAGE_DEFAULT);
+    if (SUCCEEDED(result)) result = _allocator->InitializeSampleAllocatorEx(4, (DWORD)kMaxQueuedFrames + 8, usage.Get(), type.Get());
+    if (FAILED(result)) return Failed("Creating NV12 textures", result);
+
+    // Finds out now whether this GPU can draw into them. A problem here only selects the other encoder.
+    SSCRCom<IMFSample> sample;
+    SSCRCom<IMFMediaBuffer> media;
+    SSCRCom<IMFDXGIBuffer> dxgi;
+    SSCRCom<ID3D11Texture2D> texture;
+    SSCRCom<ID3D11RenderTargetView> view;
+    result = _allocator->AllocateSample(sample.Put());
+    if (SUCCEEDED(result)) result = sample->GetBufferByIndex(0, media.Put());
+    if (SUCCEEDED(result)) result = media->QueryInterface(__uuidof(IMFDXGIBuffer), dxgi.PutVoid());
+    if (SUCCEEDED(result)) result = dxgi->GetResource(__uuidof(ID3D11Texture2D), texture.PutVoid());
+    D3D11_RENDER_TARGET_VIEW_DESC description = {};
+    description.Format = DXGI_FORMAT_R8G8_UNORM;
+    description.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+    description.Texture2DArray.ArraySize = 1;
+    if (SUCCEEDED(result)) result = _device->CreateRenderTargetView(texture.Get(), &description, view.Put());
+    return FAILED(result) ? Failed("Drawing into NV12 textures", result) : "";
+}
+
 std::string SSCRRecorder::OpenSinkWriter(bool hardware) {
     const Api &api = GetApi();
-    HRESULT result = S_OK;
-    if (hardware) {
-        UINT token = 0;
-        result = api.createDeviceManager(&token, _deviceManager.Put());
-        if (SUCCEEDED(result)) result = _deviceManager->ResetDevice(_device.Get(), token);
-        if (FAILED(result)) return Failed("Sharing the graphics device with the encoder", result);
-    }
-
     // Refuses a file that exists, also when it was created after C# looked.
-    result = api.createFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_FAIL_IF_EXIST, MF_FILEFLAGS_NONE, Wide(_path).c_str(), _file.Put());
+    HRESULT result = api.createFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_FAIL_IF_EXIST, MF_FILEFLAGS_NONE, Wide(_path).c_str(), _file.Put());
     if (FAILED(result)) return Failed("Creating the file", result);
     _createdFile = true;
 
@@ -699,50 +800,24 @@ std::string SSCRRecorder::OpenVideoStream(bool hardware) {
     if (FAILED(result)) return Failed("Adding the H.264 track", result);
 
     result = api.createMediaType(input.Put());
-    if (SUCCEEDED(result)) result = DescribeVideo(input.Get(), MFVideoFormat_NV12, _config);
-    if (SUCCEEDED(result)) result = input->SetUINT32(MF_MT_DEFAULT_STRIDE, (UINT32)_config.width);
-    if (SUCCEEDED(result)) result = input->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+    if (SUCCEEDED(result)) result = DescribeInput(input.Get(), _config);
     SSCRCom<IMFAttributes> encoder;
-    if (SUCCEEDED(result)) result = api.createAttributes(encoder.Put(), 1);
+    if (SUCCEEDED(result)) result = api.createAttributes(encoder.Put(), 2);
     if (SUCCEEDED(result)) result = encoder->SetUINT32(CODECAPI_AVEncMPVGOPSize, keyFrames);
+    // Because of B-frames, the MP4 writer would show every picture one frame late.
+    if (SUCCEEDED(result)) result = encoder->SetUINT32(CODECAPI_AVEncMPVDefaultBPictureCount, 0);
     if (FAILED(result)) return Failed("Describing the video", result);
     result = _writer->SetInputMediaType(_videoStream, input.Get(), encoder.Get());
     if (FAILED(result)) {
-        // Some encoders reject the key frame distance.
-        Log(Failed("Opening the encoder with a key frame distance", result));
+        // Some encoders reject these options. CorrectFile handles B-frames then.
+        Log(Failed("Opening the encoder with options", result));
         result = _writer->SetInputMediaType(_videoStream, input.Get(), nullptr);
     }
     if (FAILED(result))
         return Format("The H.264 encoder does not accept %dx%d at %d fps and %d bit/s (0x%08lx).", _config.width, _config.height,
                       _config.frameRate, _config.videoBitrate, (unsigned long)result);
 
-    if (hardware) {
-        SSCRCom<IMFAttributes> usage;
-        result = api.createAllocator(__uuidof(IMFVideoSampleAllocatorEx), _allocator.PutVoid());
-        if (SUCCEEDED(result)) result = _allocator->SetDirectXManager(_deviceManager.Get());
-        if (SUCCEEDED(result)) result = api.createAttributes(usage.Put(), 2);
-        if (SUCCEEDED(result)) result = usage->SetUINT32(MF_SA_D3D11_BINDFLAGS, D3D11_BIND_RENDER_TARGET);
-        if (SUCCEEDED(result)) result = usage->SetUINT32(MF_SA_D3D11_USAGE, D3D11_USAGE_DEFAULT);
-        if (SUCCEEDED(result)) result = _allocator->InitializeSampleAllocatorEx(4, (DWORD)kMaxQueuedFrames + 8, usage.Get(), input.Get());
-        if (FAILED(result)) return Failed("Creating NV12 textures", result);
-        // Finds out now whether this GPU can draw into them. A problem here only selects the other encoder.
-        SSCRCom<IMFSample> sample;
-        SSCRCom<IMFMediaBuffer> media;
-        SSCRCom<IMFDXGIBuffer> dxgi;
-        SSCRCom<ID3D11Texture2D> texture;
-        SSCRCom<ID3D11RenderTargetView> view;
-        result = _allocator->AllocateSample(sample.Put());
-        if (SUCCEEDED(result)) result = sample->GetBufferByIndex(0, media.Put());
-        if (SUCCEEDED(result)) result = media->QueryInterface(__uuidof(IMFDXGIBuffer), dxgi.PutVoid());
-        if (SUCCEEDED(result)) result = dxgi->GetResource(__uuidof(ID3D11Texture2D), texture.PutVoid());
-        D3D11_RENDER_TARGET_VIEW_DESC description = {};
-        description.Format = DXGI_FORMAT_R8G8_UNORM;
-        description.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
-        description.Texture2DArray.ArraySize = 1;
-        if (SUCCEEDED(result)) result = _device->CreateRenderTargetView(texture.Get(), &description, view.Put());
-        return FAILED(result) ? Failed("Drawing into NV12 textures", result) : "";
-    }
-
+    if (hardware) return "";
     const DXGI_FORMAT formats[] = {DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM};
     for (int i = 0; i < 2 && SUCCEEDED(result); i++) {
         D3D11_TEXTURE2D_DESC description = {};
@@ -797,6 +872,73 @@ void SSCRRecorder::CloseSinkWriter() {
     _deviceManager.Reset();
     for (Plane &plane : _planes) plane = Plane();
     _timeline.reset();
+}
+
+/// Adds the color label and removes a delay of the pictures, see SSCRMp4Fix. A file that cannot be
+/// corrected still plays, so problems are only logged.
+void SSCRRecorder::CorrectFile() {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    // A virus scanner may hold a new file for a moment.
+    for (int i = 0; i < 20 && file == INVALID_HANDLE_VALUE; i++) {
+        if (i > 0) Sleep(25);
+        file = CreateFileW(Wide(_path).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    }
+    if (file == INVALID_HANDLE_VALUE) return Log(Format("correcting the file: cannot open it (%lu)", GetLastError()));
+
+    auto seek = [file](int64_t at) {
+        LARGE_INTEGER position;
+        position.QuadPart = at;
+        return SetFilePointerEx(file, position, nullptr, FILE_BEGIN) != 0;
+    };
+    auto read = [&](int64_t at, uint8_t *data, DWORD size) {
+        DWORD done = 0;
+        return seek(at) && ReadFile(file, data, size, &done, nullptr) && done == size;
+    };
+    auto write = [&](int64_t at, const uint8_t *data, size_t size) {
+        DWORD done = 0;
+        return seek(at) && WriteFile(file, data, (DWORD)size, &done, nullptr) && done == size;
+    };
+
+    LARGE_INTEGER end = {};
+    GetFileSizeEx(file, &end);
+    int64_t at = 0, size = 0;
+    bool found = false;
+    uint8_t head[16];
+    while (!found && at + 16 <= end.QuadPart && read(at, head, 16)) {
+        auto number = [&head](int from, int count) {
+            uint64_t value = 0;
+            for (int i = 0; i < count; i++) value = value << 8 | head[from + i];
+            return (int64_t)value;
+        };
+        size = number(0, 4);
+        if (size == 1) size = number(8, 8);
+        if (size < 8 || size > end.QuadPart - at) break;
+        found = memcmp(head + 4, "moov", 4) == 0;
+        if (!found) at += size;
+    }
+
+    const char *outcome = "no index found";
+    std::vector<uint8_t> moov(found && size < (1 << 28) ? (size_t)size : 0);
+    if (!moov.empty() && read(at, moov.data(), (DWORD)size)) {
+        SSCRMp4Fix fix(std::move(moov));
+        // Only the last box can grow.
+        if (!fix.Apply(_firstWrittenNs, at + size == end.QuadPart)) {
+            outcome = "nothing to do";
+        } else {
+            // The new end is written first. If the disk is full, the file stays as it was.
+            const std::vector<uint8_t> &data = fix.Data();
+            const size_t old = (size_t)size;
+            if (!write(end.QuadPart, data.data() + old, data.size() - old)) {
+                if (seek(end.QuadPart)) SetEndOfFile(file);
+                outcome = "cannot extend it";
+            } else {
+                outcome = write(at, data.data(), old) ? "done" : "cannot write";
+            }
+            Log(Format("pictures moved by %.1f ms, color label %s", (double)-fix.ShiftNs() / 1e6, fix.Labelled() ? "added" : "not added"));
+        }
+    }
+    CloseHandle(file);
+    Log(std::string("correcting the file: ") + outcome);
 }
 
 /// The sound is written here. The video thread writes the pictures.

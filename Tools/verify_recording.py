@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks a recording of the test scene. Needs ffmpeg and ffprobe.
 
-usage: verify_recording.py VIDEO [--real SECONDS] [--fps 30] [--frame-at SECONDS] [--png OUT.png]
+usage: verify_recording.py VIDEO [--real SECONDS] [--fps 30] [--size 1920x1080] [--frame-at SECONDS] [--png OUT.png]
 Exits with 1 if any check fails.
 """
 import argparse
@@ -41,20 +41,21 @@ def main():
     parser.add_argument("--fps", type=float, default=30)
     parser.add_argument("--frame-at", type=float, default=1)
     parser.add_argument("--png")
+    parser.add_argument("--size", default="1920x1080")
     args = parser.parse_args()
 
     info = json.loads(run("ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
                           "-show_entries",
                           "stream=codec_name,profile,width,height,avg_frame_rate,nb_read_frames,duration,"
                           "bit_rate,color_space,color_transfer,color_primaries,color_range"
-                          ":format=duration:frame=pts_time",
+                          ":frame=pts_time,duration_time",
                           "-of", "json", args.video))
     stream = info["streams"][0]
     times = [float(f["pts_time"]) for f in info["frames"]]
     print(json.dumps({k: v for k, v in stream.items() if not isinstance(v, (dict, list))}))
 
     check(stream["codec_name"] == "h264", f"codec {stream['codec_name']}")
-    check((stream["width"], stream["height"]) == (W, H), f"size {stream['width']}x{stream['height']}")
+    check(f"{stream['width']}x{stream['height']}" == args.size, f"size {stream['width']}x{stream['height']}")
     numerator, denominator = map(int, stream["avg_frame_rate"].split("/"))
     average = numerator / denominator
     check(abs(average - args.fps) < args.fps * 0.02, f"average frame rate {average:.3f}")
@@ -63,14 +64,15 @@ def main():
     check(min(gaps) > 0, f"timestamps strictly increase ({len(times)} frames, "
                          f"gap min {min(gaps) * 1000:.1f} ms, max {max(gaps) * 1000:.1f} ms)")
     if args.real:
-        duration = float(info["format"]["duration"])
+        # Not the header's duration: in files from Windows it counts the time before the first picture twice.
+        duration = max(float(f["pts_time"]) + float(f.get("duration_time", 0)) for f in info["frames"])
         difference = duration - args.real
         check(abs(difference) <= 0.1, f"duration {duration:.3f} s, real {args.real:.3f} s, difference {difference:+.3f} s")
 
     matrix = MATRICES.get(stream.get("color_space"))
     check(matrix is not None, f"the file names its color conversion ({stream.get('color_space')})")
     decode = ["ffmpeg", "-v", "error", "-ss", str(args.frame_at), "-i", args.video, "-frames:v", "1",
-              "-vf", f"scale=in_color_matrix={matrix or 'bt709'}:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int"]
+              "-vf", f"scale={W}:{H}:in_color_matrix={matrix or 'bt709'}:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int"]
     pixels = run(*decode, "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
     if args.png:
         run(*decode, "-pix_fmt", "rgb24", "-y", args.png)

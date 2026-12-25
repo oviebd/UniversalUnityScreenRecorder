@@ -160,10 +160,12 @@ private:
     bool OpenBuffers();
     bool OpenConverter();
     /// Returns a description of what failed, or an empty text.
+    std::string OpenHardwareFrames();
     std::string OpenSinkWriter(bool hardware);
     std::string OpenVideoStream(bool hardware);
     std::string OpenAudioStream();
     void CloseSinkWriter();
+    void CorrectFile();
     void WriteUntilDone();
     void CollectAudio(int64_t untilNs);
     void WriteAudio();
@@ -178,6 +180,7 @@ private:
     void Convert(ID3D11ShaderResourceView *source, ID3D11RenderTargetView *luma, ID3D11RenderTargetView *chroma);
     /// Writes the frame that was held back, because only now it is known how long it lasts.
     bool WriteHeldFrame(int64_t endNs);
+    bool WriteSample(IMFSample *sample);
     void WaitForEncoder();
 
     /// Any thread. The first problem ends the recording. Always returns false.
@@ -185,6 +188,7 @@ private:
     /// Adds the reason when the graphics device was lost.
     bool DeviceProblem(SSCRErrorCode code, const char *what, HRESULT result);
     bool Ended();
+    void SetFlag(bool *flag, bool value);
     void EndFrame(int buffer, bool dropped);
 
     const SSCRConfig _config;
@@ -207,6 +211,8 @@ private:
     int64_t _stopHostNs = 0;
     int64_t _endNs = -1;
     int64_t _lastTimestampNs = -1;
+    bool _encoderReady = false;   // the Sink Writer accepts frames
+    bool _discardEarly = false;   // the hardware encoder did not open, so its frames are useless
     bool _videoDone = false;
     int64_t _audioWritten = 0;
     int64_t _audioLost = 0;
@@ -237,6 +243,8 @@ private:
     // Video thread.
     SSCRCom<IMFSample> _held;
     int64_t _heldNs = 0;
+    std::deque<SSCRCom<IMFSample>> _early;  // converted while the encoder was still opening
+    int64_t _firstWrittenNs = 0;
 
     // Writer thread.
     SSCRCom<IMFByteStream> _file;
