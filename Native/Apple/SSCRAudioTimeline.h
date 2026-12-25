@@ -37,14 +37,25 @@ public:
             int64_t before = _silent;
             SilenceUntil((double)arrivalNs);
             if (!_started && error < jump) _silent = before;  // just the wait for the first block
-            _error = 0;
+            ResetError();
         } else if (error < -jump) {
             // Already covered by silence. Drop what overlaps.
             skip = (int)std::min((double)frames, std::ceil(-error * sampleRate / 1e9));
             Break();
-            _error = 0;
+            ResetError();
+        } else if (IsSteady(error, std::max(kSteadyNs, 1.2 * blockNs))) {
+            // A short stall moved every later block. Slow steering would take many seconds.
+            double shift = _steadySum / _steadyBlocks;
+            ResetError();
+            if (shift > 0) SilenceUntil(_pos + shift);
+            else _overlap = std::llround(-shift * sampleRate / 1e9);
         } else {
             _error += (error - _error) * std::min(1.0, blockNs / kSmoothingNs);
+        }
+        if (_overlap > 0) {
+            skip = std::max(skip, (int)std::min<int64_t>(_overlap, frames));
+            _overlap -= skip;
+            Break();
         }
         _started = true;
         stereo += skip * 2;
@@ -100,8 +111,27 @@ private:
     };
 
     static constexpr double kJumpNs = 100e6;
+    static constexpr double kSteadyNs = 25e6;
+    static constexpr int kSteadyCount = 8;
     static constexpr double kSmoothingNs = 1e9;
     static constexpr double kCorrectionNs = 4e9;
+
+    void ResetError() {
+        _error = _steadySum = 0;
+        _steadyBlocks = 0;
+        _overlap = 0;
+    }
+
+    /// True once several blocks in a row were off by more than `limit` in the same direction.
+    bool IsSteady(double error, double limit) {
+        if (std::fabs(error) < limit || error * _steadySum < 0) {
+            _steadySum = 0;
+            _steadyBlocks = 0;
+            if (std::fabs(error) < limit) return false;
+        }
+        _steadySum += error;
+        return ++_steadyBlocks >= kSteadyCount;
+    }
 
     int64_t ToFrames(int64_t ns) const { return std::llround((double)ns * _rate / 1e9); }
 
@@ -213,6 +243,9 @@ private:
     double _pos = 0;
     double _error = 0;
     double _carry = 0;
+    double _steadySum = 0;
+    int _steadyBlocks = 0;
+    int64_t _overlap = 0;  // input frames still to drop
     int64_t _nextPosition = 0;
     int64_t _written = 0;
     int64_t _silent = 0;

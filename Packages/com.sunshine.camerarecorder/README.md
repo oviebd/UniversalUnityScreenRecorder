@@ -1,13 +1,14 @@
 # Camera Recorder
 
-Records a Camera or RenderTexture to an H.264 MP4 at runtime.
-This version supports macOS and iOS (Metal), video only.
+Records a Camera or RenderTexture, with the game's sound, to an H.264 and AAC MP4 at runtime.
+This version supports macOS and iOS (Metal).
 
 ```csharp
 using SunShine.CameraRecorder;
 
 var recorder = new CameraRecorder(new RecorderSettings {
-    Width = 1920, Height = 1080, FrameRate = 30, VideoBitrate = 8_000_000
+    Width = 1920, Height = 1080, FrameRate = 30, VideoBitrate = 8_000_000,
+    RecordAudio = true, AudioBitrate = 128_000   // sound is off by default
 });
 recorder.Start(camera);                 // or Start(renderTexture)
 string path = await recorder.StopAsync();
@@ -28,7 +29,21 @@ An existing file is never overwritten.
 - Await `StopAsync`. Blocking on it from the main thread deadlocks.
 - Recording needs Play mode and a window. It does not run with `-batchmode`.
 
+## Sound
+
+- `RecordAudio` records what the active `AudioListener` hears, as stereo. Surround is mixed down.
+  The microphone is never used and no permission is needed.
+- Without an active listener the recording is silent and one warning is logged. Capture follows
+  the listener when it changes, for example after loading a scene.
+- `Pause` cuts sound and picture at the same time. `AudioListener.pause` and `AudioListener.volume`
+  affect the recording as they affect the speakers.
+- After an audio device change the recording continues. Unity empties clips created by scripts at
+  that moment, so recreate those in `AudioSettings.OnAudioConfigurationChanged`.
+
 ## Limits
+
+- **Sources with Bypass Listener Effects are not recorded**, because sound is captured as a
+  listener effect. Plugins with their own audio engine, such as FMOD and Wwise, are not either.
 
 - **Screen Space - Overlay canvases are not recorded.** No camera renders them. Use
   Screen Space - Camera or World Space for UI that must be in the video.

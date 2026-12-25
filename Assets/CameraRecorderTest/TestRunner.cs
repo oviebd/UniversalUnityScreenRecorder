@@ -106,7 +106,7 @@ namespace SunShine.CameraRecorder.TestApp
                     AudioConfiguration audio = AudioSettings.GetConfiguration();
                     audio.sampleRate = step == 1 ? 44100 : 48000;
                     AudioSettings.Reset(audio);
-                    if (HasFlag("-sscr-tone")) _sound.Source.Play();
+                    _sound.CreateClip();
                     break;
             }
         }

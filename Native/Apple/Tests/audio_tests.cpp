@@ -126,6 +126,26 @@ static void Stall() {
     Check(MaxStep(all) < kToneStep * 1.05, "no clicks", MaxStep(all) / kToneStep);
 }
 
+static void SmallShift(double shiftNs) {
+    printf("-- every block from 3 s on is off by %g ms\n", shiftNs / 1e6);
+    SSCRAudioTimeline line(kRate);
+    line.SetClock(kStart, 0, true);
+    Device device;
+    std::vector<float> block, all;
+    double worst = 0;
+    while (device.TrueStart() < kStart + 6e9) {
+        if (device.TrueStart() > kStart + 3e9) device.shiftNs = shiftNs;
+        int64_t position = device.position;
+        double end = device.TrueStart() + kBlock * 1e9 / kRate + device.jitterNs / 2;
+        int64_t arrival = device.Next(block);
+        line.AddBlock(block.data(), kBlock, kRate, arrival, position);
+        if (end > kStart + 3.4e9) worst = std::max(worst, std::fabs(line.Position() - end) / 1e6);
+        Drain(line, all);
+    }
+    Check(worst < 8, "aligned again within 0.4 s, worst error after that in ms", worst);
+    Check(MaxStep(all) < kToneStep * 1.05, "no clicks", MaxStep(all) / kToneStep);
+}
+
 static void EarlyAudio() {
     printf("-- silence went too far, audio overlaps\n");
     SSCRAudioTimeline line(kRate);
@@ -237,6 +257,8 @@ int main() {
     Drift(-150);
     Pause();
     Stall();
+    SmallShift(60e6);
+    SmallShift(-60e6);
     EarlyAudio();
     LostBlocks();
     RateChange();

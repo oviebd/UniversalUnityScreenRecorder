@@ -1,6 +1,6 @@
 {
   "name": "com.sunshine.camerarecorder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "displayName": "Camera Recorder",
   "description": "Records a Camera or RenderTexture to MP4 at runtime.",
   "unity": "2022.3",

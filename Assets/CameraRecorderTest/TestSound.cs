@@ -27,9 +27,15 @@ namespace SunShine.CameraRecorder.TestApp
             Source.spatialBlend = 0;
             Source.volume = volume;
             Source.loop = steady;
-            Source.clip = steady ? Tone(440, 1, false) : Tone(1000, 0.1f, true);
             _next = Time.realtimeSinceStartupAsDouble + 0.5;
-            if (steady) Source.Play();
+            CreateClip();
+        }
+
+        /// <summary>Also needed after AudioSettings.Reset, which empties clips made by scripts.</summary>
+        public void CreateClip()
+        {
+            Source.clip = _steady ? Tone(440, 1, false) : Tone(1000, 0.1f, true);
+            if (_steady) Source.Play();
         }
 
         void Update()

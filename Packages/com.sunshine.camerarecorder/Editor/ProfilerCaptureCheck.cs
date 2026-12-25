@@ -42,12 +42,14 @@ namespace SunShine.CameraRecorder.Editor
             var parents = new List<int>();
             var children = new List<int>();
 
+            var audioThreads = new SortedDictionary<string, (long callbacks, long bytes, int frames)>();
             for (int f = ProfilerDriver.firstFrameIndex; f <= ProfilerDriver.lastFrameIndex; f++)
             {
                 using HierarchyFrameDataView view = ProfilerDriver.GetHierarchyFrameDataView(f, 0,
                     HierarchyFrameDataView.ViewModes.Default, HierarchyFrameDataView.columnGcMemory, false);
                 if (view == null || !view.valid) continue;
                 frames++;
+                ReadAudioThreads(f, audioThreads);
                 long frameBytes = 0;
                 parents.Clear();
                 parents.Add(view.GetRootItemID());
@@ -80,9 +82,37 @@ namespace SunShine.CameraRecorder.Editor
 
             Debug.Log($"SSCR_GC: frames {frames}, captures {captures}, our bytes {ours} in {allocatingFrames} frames," +
                       $" Unity camera render bytes {camera}.{details}");
+            int audioFrames = 0;
+            foreach (KeyValuePair<string, (long callbacks, long bytes, int frames)> thread in audioThreads)
+            {
+                audioFrames += thread.Value.frames;
+                Debug.Log($"SSCR_GC_AUDIO: thread '{thread.Key}', {thread.Value.callbacks} callbacks, {thread.Value.bytes} bytes allocated in {thread.Value.frames} frames");
+            }
             if (captures == 0) throw new Exception("The capture contains no SSCR.Capture marker.");
             // Starting and finishing a recording may each allocate once. Anything more is per-frame work.
-            return allocatingFrames <= 2;
+            // The first callback on the audio thread also allocates once.
+            return allocatingFrames <= 2 && audioFrames <= 1;
+        }
+
+        /// <summary>Counts audio filter callbacks and managed allocations on every thread that runs them.</summary>
+        static void ReadAudioThreads(int frame, SortedDictionary<string, (long callbacks, long bytes, int frames)> threads)
+        {
+            for (int t = 1; ; t++)
+            {
+                using RawFrameDataView view = ProfilerDriver.GetRawFrameDataView(frame, t);
+                if (view == null || !view.valid) return;
+                long callbacks = 0, bytes = 0;
+                int allocation = view.GetMarkerId("GC.Alloc");
+                for (int i = 0; i < view.sampleCount; i++)
+                {
+                    if (view.GetSampleName(i)?.Contains("OnAudioFilterRead") == true) callbacks++;
+                    if (view.GetSampleMarkerId(i) == allocation) bytes += view.GetSampleMetadataAsLong(i, 0);
+                }
+                string key = $"{view.threadGroupName}/{view.threadName}";
+                if (callbacks == 0 && !key.Contains("udio") && !key.Contains("FMOD")) continue;
+                threads.TryGetValue(key, out var sum);
+                threads[key] = (sum.callbacks + callbacks, sum.bytes + bytes, sum.frames + (bytes > 0 ? 1 : 0));
+            }
         }
 
         /// <summary>Lists the deepest allocating items below the SSCR markers.</summary>
