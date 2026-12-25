@@ -34,7 +34,7 @@ def flashes(video):
                            "packet=pts_time", "-of", "json", video))
     times = sorted(float(p["pts_time"]) for p in probe["packets"])
     raw = run("ffmpeg", "-v", "error", "-i", video, "-map", "0:v", "-fps_mode", "passthrough",
-              "-vf", "crop=200:60:860:229,scale=1:1:flags=area", "-pix_fmt", "gray", "-f", "rawvideo", "-")
+              "-vf", "scale=1920:1080,crop=200:60:860:229,scale=1:1:flags=area", "-pix_fmt", "gray", "-f", "rawvideo", "-")
     bright = np.frombuffer(raw, np.uint8) > 128
     assert len(bright) == len(times), (len(bright), len(times))
     return [times[i] for i in range(1, len(times)) if bright[i] and not bright[i - 1]]

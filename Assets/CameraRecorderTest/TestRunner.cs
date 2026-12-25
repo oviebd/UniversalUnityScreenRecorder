@@ -13,6 +13,7 @@ namespace SunShine.CameraRecorder.TestApp
     /// Command line: -sscr-record SECONDS [-sscr-out FILE], -sscr-cycles COUNT, -sscr-misuse.
     /// -sscr-audio records sound, -sscr-tone plays a steady tone instead of beeps,
     /// -sscr-pause AT,LENGTH pauses once, -sscr-scenario NAME changes the audio setup (see Scenario).
+    /// -sscr-size WIDTH,HEIGHT changes the video size.
     /// On Android the same options go into one intent extra: adb shell am start ... -e sscr "OPTIONS".
     /// Each prints its results, then quits with code 0 or 1. Without them, buttons are shown.
     /// </summary>
@@ -77,7 +78,15 @@ namespace SunShine.CameraRecorder.TestApp
             Application.Quit(exitCode);
         }
 
-        public RecorderSettings Settings(string path) => new RecorderSettings { OutputPath = path, RecordAudio = _audio };
+        public RecorderSettings Settings(string path)
+        {
+            var settings = new RecorderSettings { OutputPath = path, RecordAudio = _audio };
+            string[] size = Option("-sscr-size")?.Split(',');
+            if (size == null) return settings;
+            settings.Width = int.Parse(size[0]);
+            settings.Height = int.Parse(size[1]);
+            return settings;
+        }
 
         /// <summary>Audio setups that a game may have. Each changes something at 3 s and maybe at 5 s.</summary>
         void Scenario(string scenario, int step)
@@ -157,7 +166,7 @@ namespace SunShine.CameraRecorder.TestApp
             Debug.Log("SSCR_RESULT: " + JsonUtility.ToJson(new RecordResult
             {
                 path = output,
-                realSeconds = real - pauseLength,
+                realSeconds = real - pauseLength - startMs / 1000, // the recorder's clock starts at the end of Start
                 audioFrames = recorder.AudioFramesWritten,
                 audioLost = recorder.AudioFramesLost,
                 audioSilent = recorder.AudioFramesSilent,

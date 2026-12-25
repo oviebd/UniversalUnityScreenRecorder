@@ -163,6 +163,11 @@ namespace SunShine.CameraRecorder.Editor
                 importer.SetCompatibleWithPlatform(BuildTarget.StandaloneOSX, true);
                 importer.SetPlatformData(BuildTarget.StandaloneOSX, "CPU", "AnyCPU");
             });
+            Configure("Android/SSCameraRecorder.aar", importer =>
+            {
+                importer.SetCompatibleWithEditor(false);
+                importer.SetCompatibleWithPlatform(BuildTarget.Android, true);
+            });
             foreach (string file in new[] { "SSCRAudioRing.h", "SSCRAudioSinks.h", "SSCRAudioTimeline.h", "SSCRRecorder.h", "SSCRRecorder.mm", "SSCRPlugin.mm" })
             {
                 Configure("iOS/" + file, importer =>

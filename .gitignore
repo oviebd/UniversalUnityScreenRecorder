@@ -23,3 +23,7 @@ results*.xml
 .DS_Store
 .idea/
 .vs/
+/Native/Android/.gradle/
+/Native/Android/**/build/
+/Native/Android/**/.cxx/
+/Native/Android/local.properties
