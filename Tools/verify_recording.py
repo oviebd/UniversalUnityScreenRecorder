@@ -18,6 +18,8 @@ PATCHES = {
     "gray": (1608, 486, (128, 128, 128)),
 }
 TOLERANCE = 5
+# The color conversion that the file asks players for. Android files use BT.601.
+MATRICES = {"bt709": "bt709", "bt470bg": "bt601", "smpte170m": "bt601"}
 
 failed = False
 
@@ -65,8 +67,10 @@ def main():
         difference = duration - args.real
         check(abs(difference) <= 0.1, f"duration {duration:.3f} s, real {args.real:.3f} s, difference {difference:+.3f} s")
 
+    matrix = MATRICES.get(stream.get("color_space"))
+    check(matrix is not None, f"the file names its color conversion ({stream.get('color_space')})")
     decode = ["ffmpeg", "-v", "error", "-ss", str(args.frame_at), "-i", args.video, "-frames:v", "1",
-              "-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int"]
+              "-vf", f"scale=in_color_matrix={matrix or 'bt709'}:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int"]
     pixels = run(*decode, "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
     if args.png:
         run(*decode, "-pix_fmt", "rgb24", "-y", args.png)

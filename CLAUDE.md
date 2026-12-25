@@ -95,6 +95,8 @@ Do not change public API without asking.
 
 - Images can come out vertically flipped, depending on graphics API.
 - Linear vs Gamma projects: check colors in both.
+- Android hardware encoders may convert RGB with BT.601 even when BT.709 is requested, so the format
+  asks for BT.601 PAL. The emulator does not show this; check colors on a phone.
 - Screen Space Overlay canvases are not rendered by a camera. Document this; do not hide it.
 - A second camera doubles render cost. The later goal is copying the main camera's output.
 - iOS plugins are statically linked: use `DllImport("__Internal")` and register the

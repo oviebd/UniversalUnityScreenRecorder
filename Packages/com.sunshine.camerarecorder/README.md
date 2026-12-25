@@ -37,6 +37,8 @@ An existing file is never overwritten.
 - On Android the file is also finished when the app is paused. That includes screens that cover the
   app, such as permission dialogs, because Android reports those in the same way. Ask for
   permissions before you start.
+- The screen turning off also ends a recording on phones. Set
+  `Screen.sleepTimeout = SleepTimeout.NeverSleep` while recording if players may not touch the screen.
 - Await `StopAsync`. Blocking on it from the main thread deadlocks.
 - Recording needs Play mode and a window. It does not run with `-batchmode`.
 
@@ -60,5 +62,7 @@ An existing file is never overwritten.
 - The recorded camera is rendered twice, once for the screen and once for the video.
 - Effects that depend on the previous frame, such as TAA and motion blur, share their history
   between the two renders and can look different while recording.
+- Android videos are marked as BT.601, because phone encoders convert colors that way. Players that
+  ignore the mark and assume BT.709 show strong colors slightly wrong.
 - On Android, files are in the app's own folder. The Gallery does not show them.
 - Quitting the app during a recording can leave an unplayable partial file.

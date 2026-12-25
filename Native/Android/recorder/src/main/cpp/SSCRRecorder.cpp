@@ -46,7 +46,10 @@ const int kAacDelaySamples = 2048;
 
 // Values of android.media.MediaFormat and MediaCodecInfo. The NDK names need API 28.
 const int kColorFormatSurface = 0x7F000789;
-const int kColorStandardBt709 = 1;
+// Hardware encoders may turn RGB into BT.601 video whatever standard is asked for (a Galaxy S21
+// does), so BT.601 is the only label that fits everywhere. The PAL variant has nearly the same
+// primaries as sRGB; the NTSC one would shift colors in color-managed players.
+const int kColorStandardBt601Pal = 2;
 const int kColorRangeLimited = 2;
 const int kColorTransferSdrVideo = 3;
 const int kAvcProfileHigh = 8;
@@ -620,7 +623,7 @@ bool SSCRRecorder::OpenVideoEncoder() {
         AMediaFormat_setInt32(format, "i-frame-interval", 2);
         AMediaFormat_setInt32(format, "max-bframes", 0);
         AMediaFormat_setInt32(format, "priority", 0);
-        AMediaFormat_setInt32(format, "color-standard", kColorStandardBt709);
+        AMediaFormat_setInt32(format, "color-standard", kColorStandardBt601Pal);
         AMediaFormat_setInt32(format, "color-range", kColorRangeLimited);
         AMediaFormat_setInt32(format, "color-transfer", kColorTransferSdrVideo);
         if (attempt == 0) {

@@ -47,6 +47,7 @@ namespace SunShine.CameraRecorder.TestApp
             _camera = GetComponent<TestPattern>().Camera;
             Application.targetFrameRate = 60;
 
+            Screen.sleepTimeout = SleepTimeout.NeverSleep; // the screen turning off ends a recording
             string record = Option("-sscr-record");
             string cycles = Option("-sscr-cycles");
             bool misuse = HasFlag("-sscr-misuse");
