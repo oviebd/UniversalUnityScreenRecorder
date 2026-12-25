@@ -71,7 +71,12 @@ extern "C" typedef void (*SSCRUnloadFunc)();
 extern "C" void UnityRegisterRenderingPluginV5(SSCRLoadFunc load, SSCRUnloadFunc unload);
 
 SSCR_EXPORT void SSCR_RegisterPlugin() {
-    if (!g_metal) UnityRegisterRenderingPluginV5(&LoadPlugin, &UnloadPlugin);
+    if (g_metal) return;
+    // Unity 6 renamed this to UnityRegisterPlugin, but only the old name exists in 2022.3.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    UnityRegisterRenderingPluginV5(&LoadPlugin, &UnloadPlugin);
+#pragma clang diagnostic pop
 }
 #else
 extern "C" void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginLoad(IUnityInterfaces *interfaces) { LoadPlugin(interfaces); }
