@@ -6,10 +6,16 @@ Records a Camera or RenderTexture, with the game's sound, to an H.264 and AAC MP
 | --- | --- | --- |
 | macOS 11, iOS 14 | Metal | Supported |
 | Android 8 (API 26) | Vulkan or OpenGL ES 3.1 | **Experimental: tested on one phone, a Galaxy S21 with Android 15** |
+| Windows 10, 64-bit | Direct3D 11 | **Experimental: tested on one PC, with an NVIDIA GeForce MX150** |
 
 On Android, both graphics APIs give the same video. With Vulkan, every frame passes through the CPU on a
 thread of the recorder, about 9 ms per 1080p frame on a Galaxy S21. The game does not wait for it. If a
 slow phone drops frames (`DroppedFrames`), use a smaller size or OpenGLES3.
+
+On Windows, Direct3D 12 is not supported yet, and new projects in recent Unity versions use it by default.
+Turn off Auto Graphics API for Windows in Player Settings and put Direct3D11 first. With Direct3D 12,
+`Start` throws `NotSupported`. The graphics card encodes the video if it can, otherwise Windows does it on
+the CPU. Windows "N" editions need Microsoft's Media Feature Pack.
 
 ```csharp
 using SunShine.CameraRecorder;
@@ -65,4 +71,6 @@ An existing file is never overwritten.
 - Android videos are marked as BT.601, because phone encoders convert colors that way. Players that
   ignore the mark and assume BT.709 show strong colors slightly wrong.
 - On Android, files are in the app's own folder. The Gallery does not show them.
+- On Windows, sound is encoded at 96, 128, 160 or 192 kbit/s. Other values use the nearest one.
+- 32-bit Windows and Windows on ARM are not supported.
 - Quitting the app during a recording can leave an unplayable partial file.

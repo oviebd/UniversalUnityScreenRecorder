@@ -57,7 +57,7 @@ AudioListener (`OnAudioFilterRead`) -> ring buffer -> AAC -> same MP4
 | iOS, macOS | AVAssetWriter | Metal blit into CVPixelBuffer |
 | Android GLES | MediaCodec + MediaMuxer | Copy into an AHardwareBuffer, own thread draws it into the encoder input Surface |
 | Android Vulkan | MediaCodec + MediaMuxer | Copy into CPU-readable memory in Unity's command buffer, own thread waits for a VkEvent, uploads it to GLES and draws it into the encoder input Surface |
-| Windows | Media Foundation Sink Writer | D3D11 texture first, D3D12 later |
+| Windows | Media Foundation Sink Writer | D3D11: copy into a shared texture, own thread and device convert it to NV12 (BT.709). D3D12 later |
 
 All backends implement one internal C# interface, `IRecorderBackend`.
 Platform `#if` blocks belong only in the backend factory and backend files.
@@ -97,6 +97,8 @@ Do not change public API without asking.
 - Linear vs Gamma projects: check colors in both.
 - Android hardware encoders may convert RGB with BT.601 even when BT.709 is requested, so the format
   asks for BT.601 PAL. The emulator does not show this; check colors on a phone.
+- Media Foundation's MP4 writer shows pictures one frame late when the encoder uses B-frames. They are
+  turned off, and `SSCRMp4Fix.h` corrects the file if an encoder uses them anyway.
 - Screen Space Overlay canvases are not rendered by a camera. Document this; do not hide it.
 - A second camera doubles render cost. The later goal is copying the main camera's output.
 - iOS plugins are statically linked: use `DllImport("__Internal")` and register the
