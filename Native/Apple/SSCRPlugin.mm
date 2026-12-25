@@ -2,13 +2,11 @@
 // Shared by iOS and macOS. Edit only in Native/Apple, then run build_apple.sh.
 #import "SSCRRecorder.h"
 
-#include "SSCRAudioRing.h"
+#include "SSCRAudioSinks.h"
 
-#include <atomic>
 #include <mutex>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
 #include <unordered_map>
 
 #include "IUnityGraphics.h"
@@ -32,24 +30,12 @@ struct Slot {
 
 const int kSlotCount = 32;
 
-// The audio thread reaches a ring through a fixed table, without locks. A handle holds the entry's
-// index and a counter, so a late callback cannot write into a newer recording. A ring is released
-// only when no callback is inside `users`.
-struct AudioSink {
-    std::atomic<int> handle{0};
-    std::atomic<int> users{0};
-    std::shared_ptr<SSCRAudioRing> ring;
-    bool taken = false;  // guarded by g_mutex
-};
-
-const int kSinkCount = 16;
-AudioSink g_sinks[kSinkCount];
+SSCRAudioSinks g_sinks;
 
 std::mutex g_mutex;  // guards g_slots, g_recorders and g_nextId
 Slot g_slots[kSlotCount];
 std::unordered_map<int, SSCRRecorder *> g_recorders;
 int g_nextId = 1;
-int g_nextSink = 1;
 std::unordered_map<int, int> g_sinkOfSession;  // guarded by g_mutex
 IUnityGraphicsMetalV1 *g_metal = nullptr;
 
@@ -57,31 +43,6 @@ SSCRRecorder *Find(int session) {
     std::lock_guard<std::mutex> lock(g_mutex);
     auto it = g_recorders.find(session);
     return it == g_recorders.end() ? nil : it->second;
-}
-
-/// Call with g_mutex held. Returns 0 when every sink is in use.
-int OpenSink(std::shared_ptr<SSCRAudioRing> ring) {
-    for (int i = 0; i < kSinkCount; i++) {
-        AudioSink &sink = g_sinks[i];
-        if (sink.taken) continue;
-        sink.taken = true;
-        sink.ring = std::move(ring);
-        int handle = (g_nextSink++ & 0xFFFFFF) * kSinkCount + i;
-        sink.handle.store(handle);
-        return handle;
-    }
-    return 0;
-}
-
-void CloseSink(int handle) {
-    AudioSink &sink = g_sinks[handle % kSinkCount];
-    sink.handle.store(0);
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        while (sink.users.load() != 0) usleep(1000);
-        std::lock_guard<std::mutex> lock(g_mutex);
-        sink.ring.reset();
-        sink.taken = false;
-    });
 }
 
 Slot TakeSlot(int index) {
@@ -147,7 +108,7 @@ SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *te
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             if (recorder.audioRing) {
-                int sink = OpenSink(recorder.audioRing);
+                int sink = g_sinks.Open(recorder.audioRing);
                 if (!sink) {
                     *errorCode = SSCRErrorEncoderSetupFailed;
                     return 0;
@@ -198,12 +159,7 @@ SSCR_EXPORT int SSCR_GetAudioSink(int session) {
 
 /// Audio thread. Does not lock, wait or allocate. A handle that is no longer valid does nothing.
 SSCR_EXPORT void SSCR_WriteAudio(int handle, const float *data, int frames, int channels, int sampleRate) {
-    if (handle <= 0) return;
-    AudioSink &sink = g_sinks[handle % kSinkCount];
-    sink.users.fetch_add(1);
-    if (sink.handle.load() == handle)
-        sink.ring->Write(data, frames, channels, sampleRate, (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
-    sink.users.fetch_sub(1);
+    g_sinks.Write(handle, data, frames, channels, sampleRate, (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
 }
 
 /// Forgets the session. Cancels it first if the file is not complete.
@@ -222,7 +178,7 @@ SSCR_EXPORT void SSCR_Release(int session) {
         recorder = it->second;
         g_recorders.erase(it);
     }
-    if (sink) CloseSink(sink);
+    g_sinks.Close(sink);
     [recorder cancel];
 }
 

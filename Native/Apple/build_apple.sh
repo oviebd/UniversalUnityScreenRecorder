@@ -4,6 +4,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
+shared="$(cd "$here/../Shared" && pwd)"
 plugins="$here/../../Packages/com.sunshine.camerarecorder/Plugins"
 unity="${UNITY:-/Applications/Unity/Hub/Editor/6000.7.1f1/Unity.app/Contents/MacOS/Unity}"
 contents="$(dirname "$(dirname "$unity")")"
@@ -21,7 +22,7 @@ mkdir -p "$bundle/Contents/MacOS"
 binary="$(mktemp)"
 xcrun -sdk macosx clang++ -bundle -std=c++17 -fobjc-arc -O2 -Wall -Wextra -Werror \
   -fvisibility=hidden -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 \
-  -isystem "$headers" "$here/SSCRRecorder.mm" "$here/SSCRPlugin.mm" \
+  -isystem "$headers" -I "$shared" "$here/SSCRRecorder.mm" "$here/SSCRPlugin.mm" \
   -framework Foundation -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework CoreVideo -framework Metal \
   -o "$binary"
 mv -f "$binary" "$bundle/Contents/MacOS/SSCameraRecorder"
@@ -44,8 +45,9 @@ PLIST
 codesign --force --sign - "$bundle"
 
 mkdir -p "$plugins/iOS"
-for file in SSCRAudioRing.h SSCRAudioTimeline.h SSCRRecorder.h SSCRRecorder.mm SSCRPlugin.mm; do
-  { echo "// GENERATED COPY of Native/Apple/$file. Do not edit."; cat "$here/$file"; } > "$plugins/iOS/$file"
+for file in "$shared"/SSCR*.h "$here"/SSCR*.h "$here"/SSCR*.mm; do
+  source="Native/$(basename "$(dirname "$file")")/$(basename "$file")"
+  { echo "// GENERATED COPY of $source. Do not edit."; cat "$file"; } > "$plugins/iOS/$(basename "$file")"
 done
 
 echo "Built $bundle"

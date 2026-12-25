@@ -1,10 +1,14 @@
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
 namespace SunShine.CameraRecorder
 {
     internal sealed class UnsupportedRecorderBackend : IRecorderBackend
     {
+        public GraphicsFormat SourceFormat(bool linear) =>
+            linear ? GraphicsFormat.R8G8B8A8_SRGB : GraphicsFormat.R8G8B8A8_UNorm;
+
         public void Start(in BackendConfig config, RenderTexture source)
         {
             throw new RecorderException(RecorderErrorCode.NotSupported,
@@ -17,6 +21,7 @@ namespace SunShine.CameraRecorder
         public void SetClock(double elapsed, bool running) { }
         public void WriteAudio(float[] samples, int channels, int sampleRate) { }
         public void Stop(double endTimestamp) { }
+        public void AppPaused(double elapsed) { }
         public BackendStatus GetStatus() => default;
         public string GetErrorMessage() => string.Empty;
         public void Dispose() { }

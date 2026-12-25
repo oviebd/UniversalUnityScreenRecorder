@@ -1,14 +1,18 @@
-#if (UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)) || (UNITY_IOS && !UNITY_EDITOR)
+#if (UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)) || ((UNITY_IOS || UNITY_ANDROID) && !UNITY_EDITOR)
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
 namespace SunShine.CameraRecorder
 {
-    /// <summary>AVAssetWriter backend for macOS and iOS. The native side is Native/Apple.</summary>
-    internal sealed class AppleRecorderBackend : IRecorderBackend
+    /// <summary>
+    /// Calls the native recorder, which has the same functions on every platform: AVAssetWriter in
+    /// Native/Apple, MediaCodec in Native/Android.
+    /// </summary>
+    internal sealed class NativeRecorderBackend : IRecorderBackend
     {
 #if UNITY_IOS && !UNITY_EDITOR
         const string Library = "__Internal";
@@ -62,7 +66,32 @@ namespace SunShine.CameraRecorder
         volatile int _audioSink;
         IntPtr _renderEvent;
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // Not a frame: makes the render thread delete GL objects of finished recordings.
+        const int CollectEvent = 1000;
+
+        const string Requirement = "OpenGLES3 (Player Settings > Android > Graphics APIs; Vulkan is not supported yet)";
+        public static bool IsSupported => SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3;
+
+        public GraphicsFormat SourceFormat(bool linear) =>
+            linear ? GraphicsFormat.R8G8B8A8_SRGB : GraphicsFormat.R8G8B8A8_UNorm;
+
+        // Android may end the app in the background, and an unfinished MP4 cannot be opened.
+        public void AppPaused(double elapsed)
+        {
+            Debug.Log("[CameraRecorder] App entered the background. Finishing the recording.");
+            Stop(elapsed);
+        }
+#else
+        const string Requirement = "Metal";
         public static bool IsSupported => SystemInfo.graphicsDeviceType == GraphicsDeviceType.Metal;
+
+        public GraphicsFormat SourceFormat(bool linear) =>
+            linear ? GraphicsFormat.B8G8R8A8_SRGB : GraphicsFormat.B8G8R8A8_UNorm;
+
+        // iOS finishes the file from its own notification. macOS keeps recording.
+        public void AppPaused(double elapsed) { }
+#endif
 
 #if UNITY_IOS && !UNITY_EDITOR
         // iOS links plugins statically, so Unity cannot find the load function by itself.
@@ -74,10 +103,10 @@ namespace SunShine.CameraRecorder
         {
             if (!IsSupported)
                 throw new RecorderException(RecorderErrorCode.NotSupported,
-                    $"Recording needs Metal, but the graphics API is {SystemInfo.graphicsDeviceType}.");
+                    $"Recording needs {Requirement}, but the graphics API is {SystemInfo.graphicsDeviceType}.");
             if (SSCR_IsReady() == 0)
                 throw new RecorderException(RecorderErrorCode.PluginNotLoaded,
-                    "The native plugin did not receive Unity's Metal interface.");
+                    "The native plugin did not receive Unity's graphics interface.");
 
             var native = new NativeConfig
             {
@@ -164,6 +193,9 @@ namespace SunShine.CameraRecorder
             if (_session == 0) return;
             SSCR_Release(_session);
             _session = 0;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            GL.IssuePluginEvent(_renderEvent, CollectEvent);
+#endif
         }
 
         static long ToNanoseconds(double seconds) => (long)(seconds * 1e9);

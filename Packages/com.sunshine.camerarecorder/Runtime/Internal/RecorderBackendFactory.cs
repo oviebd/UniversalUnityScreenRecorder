@@ -6,8 +6,8 @@ namespace SunShine.CameraRecorder
         {
             get
             {
-#if (UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)) || (UNITY_IOS && !UNITY_EDITOR)
-                return AppleRecorderBackend.IsSupported;
+#if (UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)) || ((UNITY_IOS || UNITY_ANDROID) && !UNITY_EDITOR)
+                return NativeRecorderBackend.IsSupported;
 #else
                 return false;
 #endif
@@ -16,8 +16,8 @@ namespace SunShine.CameraRecorder
 
         public static IRecorderBackend Create()
         {
-#if (UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)) || (UNITY_IOS && !UNITY_EDITOR)
-            return new AppleRecorderBackend();
+#if (UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)) || ((UNITY_IOS || UNITY_ANDROID) && !UNITY_EDITOR)
+            return new NativeRecorderBackend();
 #else
             return new UnsupportedRecorderBackend();
 #endif

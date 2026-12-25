@@ -1,4 +1,4 @@
-// Run with Native/Apple/Tests/run.sh. Needs no Unity and no audio device.
+// Run with Native/Shared/Tests/run.sh. Needs no Unity and no audio device.
 #include "../SSCRAudioRing.h"
 #include "../SSCRAudioTimeline.h"
 

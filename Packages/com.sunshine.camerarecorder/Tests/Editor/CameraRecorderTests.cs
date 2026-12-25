@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.TestTools;
 
@@ -21,6 +22,10 @@ namespace SunShine.CameraRecorder.Tests
             public double ClockElapsed = -1;
             public bool ClockRunning;
             public int AudioCalls;
+
+            public double AppPausedAt = -1;
+            public GraphicsFormat SourceFormat(bool linear) => GraphicsFormat.R8G8B8A8_UNorm;
+            public void AppPaused(double elapsed) => AppPausedAt = elapsed;
 
             public void Start(in BackendConfig config, RenderTexture source)
             {
@@ -205,6 +210,21 @@ namespace SunShine.CameraRecorder.Tests
             Assert.AreEqual(RecorderState.Paused, recorder.State);
             recorder.Resume();
             Assert.AreEqual(RecorderState.Recording, recorder.State);
+        }
+
+        [Test]
+        public void BackendLearnsWhenTheAppIsPaused()
+        {
+            CameraRecorder recorder = Create();
+            recorder.Start(_source);
+            _now += 2;
+            recorder.SetSystemPaused(true);
+            Assert.AreEqual(2, _backend.AppPausedAt, 1e-9);
+            _backend.Status.State = BackendState.Finishing; // Android finishes the file here
+            recorder.Poll();
+            Assert.AreEqual(RecorderState.Interrupted, recorder.State);
+            recorder.SetSystemPaused(false);
+            Assert.AreEqual(RecorderState.Interrupted, recorder.State);
         }
 
         [Test]

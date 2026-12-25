@@ -175,9 +175,9 @@ namespace SunShine.CameraRecorder
                 _camera = camera;
                 _source = source;
                 _recordsCamera = camera != null;
+                _backend = _createBackend();
                 CreateTextures(config.Width, config.Height);
                 _commands = new CommandBuffer { name = "SSCR Encode" };
-                _backend = _createBackend();
                 _backend.Start(config, _encodeTexture);
             }
             catch
@@ -279,8 +279,7 @@ namespace SunShine.CameraRecorder
 
             // The bytes in this texture are what the encoder receives, so they are always
             // gamma-encoded: by the sRGB format in Linear projects, by the content in Gamma ones.
-            _encodeTexture = new RenderTexture(width, height, 0,
-                linear ? GraphicsFormat.B8G8R8A8_SRGB : GraphicsFormat.B8G8R8A8_UNorm)
+            _encodeTexture = new RenderTexture(width, height, 0, _backend.SourceFormat(linear))
             {
                 name = "SSCR Encode"
             };
@@ -406,6 +405,7 @@ namespace SunShine.CameraRecorder
             if (!IsActive) return;
             _systemPaused = paused;
             ApplyPause();
+            if (paused) _backend.AppPaused(_clock.Elapsed(_now()));
         }
 
         void ApplyPause()

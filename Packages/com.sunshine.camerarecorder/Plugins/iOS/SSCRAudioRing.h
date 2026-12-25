@@ -1,5 +1,5 @@
-// GENERATED COPY of Native/Apple/SSCRAudioRing.h. Do not edit.
-// Shared by iOS and macOS. Edit only in Native/Apple, then run build_apple.sh.
+// GENERATED COPY of Native/Shared/SSCRAudioRing.h. Do not edit.
+// Shared by all platforms. Edit only in Native/Shared, then run the build scripts.
 #pragma once
 
 #include <algorithm>

@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
 namespace SunShine.CameraRecorder
@@ -56,7 +57,10 @@ namespace SunShine.CameraRecorder
     /// </summary>
     internal interface IRecorderBackend : IDisposable
     {
-        /// <param name="source">8-bit BGRA texture that is upright in memory (row 0 on top).</param>
+        /// <summary>Format of the texture passed to Start. Valid before Start.</summary>
+        GraphicsFormat SourceFormat(bool linear);
+
+        /// <param name="source">SourceFormat texture that is upright in memory (row 0 on top).</param>
         void Start(in BackendConfig config, RenderTexture source);
 
         /// <summary>Reserves room for one frame before any rendering is spent on it.</summary>
@@ -75,6 +79,9 @@ namespace SunShine.CameraRecorder
         void WriteAudio(float[] samples, int channels, int sampleRate);
 
         void Stop(double endTimestamp);
+
+        /// <summary>The app went to the background. A backend that cannot continue there finishes the file.</summary>
+        void AppPaused(double elapsed);
 
         BackendStatus GetStatus();
 
