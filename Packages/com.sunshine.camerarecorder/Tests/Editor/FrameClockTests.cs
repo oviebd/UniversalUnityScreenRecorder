@@ -23,6 +23,26 @@ namespace SunShine.CameraRecorder.Tests
         }
 
         [Test]
+        public void SpacingStaysEvenForAnyStartPhase()
+        {
+            var random = new System.Random(2);
+            for (int phase = 0; phase < 50; phase++)
+            {
+                FrameClock clock = Started();
+                double previous = -1;
+                int captures = 0;
+                for (int i = 0; i < 600; i++)
+                {
+                    double now = 100.1 + phase * 0.001 + i / 60.0 + random.NextDouble() * 0.004;
+                    if (!clock.TryTick(now, out double timestamp)) continue;
+                    if (++captures > 2) Assert.AreEqual(1 / 30.0, timestamp - previous, 0.0045);
+                    previous = timestamp;
+                }
+                Assert.AreEqual(0, clock.MissedFrames);
+            }
+        }
+
+        [Test]
         public void TimestampsAreRealTimeAndStrictlyIncrease()
         {
             FrameClock clock = Started();

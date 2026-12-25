@@ -1,0 +1,165 @@
+// GENERATED COPY of Native/Apple/SSCRPlugin.mm. Do not edit.
+// C functions called from AppleRecorderBackend.cs, and Unity's plugin hooks.
+// Shared by iOS and macOS. Edit only in Native/Apple, then run build_apple.sh.
+#import "SSCRRecorder.h"
+
+#include <mutex>
+#include <string.h>
+#include <unordered_map>
+
+#include "IUnityGraphics.h"
+#include "IUnityGraphicsMetal.h"
+#include "IUnityInterface.h"
+
+#if !__has_feature(objc_arc)
+#error SSCRPlugin.mm must be compiled with -fobjc-arc
+#endif
+
+#define SSCR_EXPORT extern "C" __attribute__((visibility("default")))
+
+namespace {
+
+// A frame travels to the render thread as a slot number, so a late event can never touch a
+// released recorder: it finds an empty slot or keeps its own strong reference.
+struct Slot {
+    SSCRRecorder *recorder;
+    int64_t timestampNs;
+};
+
+const int kSlotCount = 32;
+
+std::mutex g_mutex;  // guards g_slots, g_recorders and g_nextId
+Slot g_slots[kSlotCount];
+std::unordered_map<int, SSCRRecorder *> g_recorders;
+int g_nextId = 1;
+IUnityGraphicsMetalV1 *g_metal = nullptr;
+
+SSCRRecorder *Find(int session) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    auto it = g_recorders.find(session);
+    return it == g_recorders.end() ? nil : it->second;
+}
+
+Slot TakeSlot(int index) {
+    if (index < 0 || index >= kSlotCount) return {nil, 0};
+    std::lock_guard<std::mutex> lock(g_mutex);
+    Slot slot = g_slots[index];
+    g_slots[index] = {nil, 0};
+    return slot;
+}
+
+void UNITY_INTERFACE_API OnRenderEvent(int slotIndex) {
+    @autoreleasepool {
+        Slot slot = TakeSlot(slotIndex);
+        if (!slot.recorder) return;
+        g_metal->EndCurrentCommandEncoder();
+        [slot.recorder encodeFrameAt:slot.timestampNs commandBuffer:g_metal->CurrentCommandBuffer()];
+    }
+}
+
+void LoadPlugin(IUnityInterfaces *interfaces) {
+    g_metal = interfaces ? interfaces->Get<IUnityGraphicsMetalV1>() : nullptr;
+}
+
+void UnloadPlugin() { g_metal = nullptr; }
+
+}  // namespace
+
+#if TARGET_OS_IOS
+// Plugins share one binary on iOS, so exporting UnityPluginLoad could clash with another plugin.
+extern "C" typedef void (*SSCRLoadFunc)(IUnityInterfaces *);
+extern "C" typedef void (*SSCRUnloadFunc)();
+extern "C" void UnityRegisterRenderingPluginV5(SSCRLoadFunc load, SSCRUnloadFunc unload);
+
+SSCR_EXPORT void SSCR_RegisterPlugin() {
+    if (!g_metal) UnityRegisterRenderingPluginV5(&LoadPlugin, &UnloadPlugin);
+}
+#else
+extern "C" void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginLoad(IUnityInterfaces *interfaces) { LoadPlugin(interfaces); }
+extern "C" void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginUnload() { UnloadPlugin(); }
+
+SSCR_EXPORT void SSCR_RegisterPlugin() {}
+#endif
+
+SSCR_EXPORT int SSCR_IsReady() { return g_metal != nullptr; }
+
+/// Returns a session id, or 0 with *errorCode set.
+SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *texturePtr, int *errorCode) {
+    @autoreleasepool {
+        id<MTLTexture> texture = (__bridge id<MTLTexture>)texturePtr;
+        BOOL usable = texture && (int)texture.width == config->width && (int)texture.height == config->height &&
+                      (texture.pixelFormat == MTLPixelFormatBGRA8Unorm || texture.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB);
+        if (!usable) {
+            *errorCode = SSCRErrorUnsupportedTexture;
+            return 0;
+        }
+        SSCRRecorder *recorder = [[SSCRRecorder alloc] initWithConfig:*config path:@(path) texture:texture];
+        int session;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            session = g_nextId++;
+            g_recorders[session] = recorder;
+        }
+        [recorder start];
+        *errorCode = SSCRErrorNone;
+        return session;
+    }
+}
+
+/// Returns a slot to pass to the render event, or a negative SSCRFrameRequest.
+SSCR_EXPORT int SSCR_BeginFrame(int session, int64_t timestampNs) {
+    SSCRRecorder *recorder = Find(session);
+    if (!recorder) return SSCRFrameClosed;
+    SSCRFrameRequest request = [recorder beginFrame];
+    if (request != SSCRFrameAccepted) return request;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        for (int i = 0; i < kSlotCount; i++) {
+            if (g_slots[i].recorder) continue;
+            g_slots[i] = {recorder, timestampNs};
+            return i;
+        }
+    }
+    [recorder abortFrame];
+    return SSCRFrameDropped;
+}
+
+SSCR_EXPORT void SSCR_AbortFrame(int slotIndex) { [TakeSlot(slotIndex).recorder abortFrame]; }
+
+SSCR_EXPORT void SSCR_Stop(int session, int64_t endNs) { [Find(session) stopAt:endNs]; }
+
+/// Forgets the session. Cancels it first if the file is not complete.
+SSCR_EXPORT void SSCR_Release(int session) {
+    SSCRRecorder *recorder;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto it = g_recorders.find(session);
+        if (it == g_recorders.end()) return;
+        recorder = it->second;
+        g_recorders.erase(it);
+    }
+    [recorder cancel];
+}
+
+SSCR_EXPORT void SSCR_GetStatus(int session, SSCRStatus *status) {
+    SSCRRecorder *recorder = Find(session);
+    *status = recorder ? [recorder status] : (SSCRStatus){SSCRStateNone, SSCRErrorNone, 0, 0};
+}
+
+/// Copies UTF-8 text without a terminator and returns its length in bytes.
+SSCR_EXPORT int SSCR_GetErrorMessage(int session, char *buffer, int capacity) {
+    @autoreleasepool {
+        NSUInteger used = 0;
+        NSString *message = [Find(session) errorMessage];
+        [message getBytes:buffer
+                maxLength:(NSUInteger)capacity
+               usedLength:&used
+                 encoding:NSUTF8StringEncoding
+                  options:0
+                    range:NSMakeRange(0, message.length)
+           remainingRange:NULL];
+        return (int)used;
+    }
+}
+
+SSCR_EXPORT UnityRenderingEvent SSCR_GetRenderEventFunc() { return &OnRenderEvent; }

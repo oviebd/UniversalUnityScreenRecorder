@@ -6,8 +6,8 @@ namespace SunShine.CameraRecorder
     /// </summary>
     internal struct FrameClock
     {
-        // A game running at a multiple of the recording rate lands a hair before or after each
-        // due time. Accepting frames slightly early keeps the spacing even.
+        // Due times are aligned to the game's own frames, starting with the second capture. Those
+        // frames still arrive a few milliseconds early or late, so slightly early ones count.
         const double EarlyTolerance = 0.25;
 
         double _origin;
@@ -15,7 +15,10 @@ namespace SunShine.CameraRecorder
         double _pausedTotal;
         double _pausedAt;
         double _lastTimestamp;
+        double _firstCapture;
+        double _gridStart;
         long _nextIndex;
+        int _captures;
         bool _paused;
 
         /// <summary>Frames the game loop was too slow to offer.</summary>
@@ -26,7 +29,6 @@ namespace SunShine.CameraRecorder
             this = default;
             _origin = now;
             _interval = 1.0 / frameRate;
-            _lastTimestamp = -1;
         }
 
         public void Pause(double now)
@@ -52,18 +54,30 @@ namespace SunShine.CameraRecorder
             if (_paused) return false;
 
             double elapsed = Elapsed(now);
-            long index = (long)System.Math.Floor(elapsed / _interval + EarlyTolerance);
-            if (index < _nextIndex) return false;
+            if (_captures == 0)
+            {
+                // The first frame covers the time since Start, while the encoder was opening.
+                // Every later timestamp is the real capture time.
+                _captures = 1;
+                _firstCapture = elapsed;
+                return true;
+            }
 
-            // The first frame covers the time since Start, while the encoder was opening.
-            // Every later timestamp is the real capture time.
-            bool first = _lastTimestamp < 0;
-            timestamp = first ? 0 : elapsed;
-            if (!first && timestamp <= _lastTimestamp) return false;
+            double since = elapsed - (_captures == 1 ? _firstCapture : _gridStart);
+            long index = (long)System.Math.Floor(since / _interval + EarlyTolerance);
+            long due = _captures == 1 ? 1 : _nextIndex;
+            if (index < due || elapsed <= _lastTimestamp) return false;
 
-            if (!first) MissedFrames += index - _nextIndex;
+            MissedFrames += index - due;
+            if (_captures == 1)
+            {
+                _captures = 2;
+                _gridStart = elapsed;
+                index = 0;
+            }
             _nextIndex = index + 1;
-            _lastTimestamp = timestamp;
+            _lastTimestamp = elapsed;
+            timestamp = elapsed;
             return true;
         }
     }

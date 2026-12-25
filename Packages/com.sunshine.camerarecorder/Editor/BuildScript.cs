@@ -1,0 +1,178 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+using UnityEngine.Rendering;
+#if UNITY_IOS
+using UnityEditor.iOS.Xcode;
+#endif
+
+namespace SunShine.CameraRecorder.Editor
+{
+    /// <summary>
+    /// Command-line builds of the test app. Options:
+    /// -sscr-colorspace linear|gamma, -sscr-pipeline project|builtin, -sscr-build-path PATH,
+    /// -sscr-dev (development build), -sscr-simulator (iOS Simulator instead of a device).
+    /// Project settings files are restored after the build. Do not run this from an open editor
+    /// with unsaved settings.
+    /// </summary>
+    public static class BuildScript
+    {
+        const string TestScene = "Assets/CameraRecorderTest/RecorderTest.unity";
+        const string TestAppId = "com.sunshine.camerarecorder.test";
+        const string PluginRoot = "Packages/com.sunshine.camerarecorder/Plugins/";
+
+        public static void BuildMac()
+        {
+            Run(() =>
+            {
+                PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Standalone, TestAppId);
+                PlayerSettings.runInBackground = true;
+                PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
+                PlayerSettings.defaultScreenWidth = 1280;
+                PlayerSettings.defaultScreenHeight = 720;
+                Build(BuildTarget.StandaloneOSX, Option("-sscr-build-path", "Builds/macOS/RecorderTest.app"));
+            });
+        }
+
+        public static void BuildIOS()
+        {
+            Run(() =>
+            {
+                string path = Option("-sscr-build-path", "Builds/iOS");
+                PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.iOS, TestAppId);
+                PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
+                PlayerSettings.iOS.sdkVersion = HasFlag("-sscr-simulator")
+                    ? iOSSdkVersion.SimulatorSDK
+                    : iOSSdkVersion.DeviceSDK;
+                Build(BuildTarget.iOS, path);
+                ShareDocumentsFolder(path);
+            });
+        }
+
+        /// <summary>Lets the Files app and Finder open the recordings made by the test app.</summary>
+        static void ShareDocumentsFolder(string xcodeProject)
+        {
+#if UNITY_IOS
+            string plistPath = Path.Combine(xcodeProject, "Info.plist");
+            var plist = new PlistDocument();
+            plist.ReadFromFile(plistPath);
+            plist.root.SetBoolean("UIFileSharingEnabled", true);
+            plist.root.SetBoolean("LSSupportsOpeningDocumentsInPlace", true);
+            plist.WriteToFile(plistPath);
+#else
+            throw new BuildFailedException("Pass -buildTarget iOS on the command line.");
+#endif
+        }
+
+        static void Run(Action build)
+        {
+            var backups = new Dictionary<string, byte[]>();
+            foreach (string name in new[] { "ProjectSettings", "QualitySettings", "GraphicsSettings" })
+            {
+                string file = Path.GetFullPath($"ProjectSettings/{name}.asset");
+                backups[file] = File.ReadAllBytes(file);
+            }
+
+            int exitCode = 0;
+            try
+            {
+                ConfigurePlugins();
+                PlayerSettings.colorSpace = Option("-sscr-colorspace", "linear") == "gamma"
+                    ? ColorSpace.Gamma
+                    : ColorSpace.Linear;
+                if (Option("-sscr-pipeline", "project") == "builtin")
+                    UseBuiltInPipeline();
+                build();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                exitCode = 1;
+            }
+            finally
+            {
+                // Save first, so nothing in memory overwrites the restored files on exit.
+                AssetDatabase.SaveAssets();
+                foreach (KeyValuePair<string, byte[]> backup in backups)
+                    File.WriteAllBytes(backup.Key, backup.Value);
+            }
+            if (Application.isBatchMode) EditorApplication.Exit(exitCode);
+        }
+
+        static void UseBuiltInPipeline()
+        {
+            GraphicsSettings.defaultRenderPipeline = null;
+            int current = QualitySettings.GetQualityLevel();
+            for (int i = 0; i < QualitySettings.names.Length; i++)
+            {
+                QualitySettings.SetQualityLevel(i, false);
+                QualitySettings.renderPipeline = null;
+            }
+            QualitySettings.SetQualityLevel(current, false);
+        }
+
+        static void Build(BuildTarget target, string path)
+        {
+            string folder = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
+            BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { TestScene },
+                target = target,
+                locationPathName = path,
+                options = HasFlag("-sscr-dev") ? BuildOptions.Development : BuildOptions.None
+            });
+            if (report.summary.result != BuildResult.Succeeded)
+                throw new BuildFailedException($"Build {report.summary.result} with {report.summary.totalErrors} errors.");
+            Debug.Log($"SSCR_BUILD: {Path.GetFullPath(path)}");
+        }
+
+        /// <summary>Writes the plugin import settings that ship in the .meta files.</summary>
+        public static void ConfigurePlugins()
+        {
+            Configure("macOS/SSCameraRecorder.bundle", importer =>
+            {
+                importer.SetCompatibleWithEditor(true);
+                importer.SetEditorData("OS", "OSX");
+                importer.SetEditorData("CPU", "AnyCPU");
+                importer.SetCompatibleWithPlatform(BuildTarget.StandaloneOSX, true);
+                importer.SetPlatformData(BuildTarget.StandaloneOSX, "CPU", "AnyCPU");
+            });
+            foreach (string file in new[] { "SSCRRecorder.h", "SSCRRecorder.mm", "SSCRPlugin.mm" })
+            {
+                Configure("iOS/" + file, importer =>
+                {
+                    importer.SetCompatibleWithEditor(false);
+                    importer.SetCompatibleWithPlatform(BuildTarget.iOS, true);
+                    if (!file.EndsWith(".mm")) return;
+                    importer.SetPlatformData(BuildTarget.iOS, "CompileFlags", "-fobjc-arc");
+                    importer.SetPlatformData(BuildTarget.iOS, "FrameworkDependencies",
+                        "AVFoundation;CoreMedia;CoreVideo;Metal;UIKit;");
+                });
+            }
+        }
+
+        static void Configure(string file, Action<PluginImporter> apply)
+        {
+            var importer = AssetImporter.GetAtPath(PluginRoot + file) as PluginImporter;
+            if (importer == null) throw new BuildFailedException($"Plugin not found: {PluginRoot}{file}");
+            string before = EditorJsonUtility.ToJson(importer);
+            importer.SetCompatibleWithAnyPlatform(false);
+            apply(importer);
+            if (EditorJsonUtility.ToJson(importer) != before) importer.SaveAndReimport();
+        }
+
+        static string Option(string name, string fallback)
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            int index = Array.IndexOf(args, name);
+            return index >= 0 && index + 1 < args.Length ? args[index + 1] : fallback;
+        }
+
+        static bool HasFlag(string name) => Array.IndexOf(Environment.GetCommandLineArgs(), name) >= 0;
+    }
+}

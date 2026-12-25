@@ -1,0 +1,7 @@
+{
+  "name": "SunShine.CameraRecorder.Editor",
+  "rootNamespace": "SunShine.CameraRecorder.Editor",
+  "references": ["SunShine.CameraRecorder"],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": false
+}

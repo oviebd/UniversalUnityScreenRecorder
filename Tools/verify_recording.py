@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Checks a recording of the test scene. Needs ffmpeg and ffprobe.
+
+usage: verify_recording.py VIDEO [--real SECONDS] [--fps 30] [--frame-at SECONDS] [--png OUT.png]
+Exits with 1 if any check fails.
+"""
+import argparse
+import json
+import subprocess
+import sys
+
+W, H = 1920, 1080
+# Patch centers in pixels, from TestPattern.cs (108 px per unit), and their sRGB values.
+PATCHES = {
+    "red": (312, 486, (255, 0, 0)),
+    "green": (744, 486, (0, 255, 0)),
+    "blue": (1176, 486, (0, 0, 255)),
+    "gray": (1608, 486, (128, 128, 128)),
+}
+TOLERANCE = 5
+
+failed = False
+
+
+def check(ok, text):
+    global failed
+    failed |= not ok
+    print(("PASS " if ok else "FAIL ") + text)
+
+
+def run(*args):
+    return subprocess.run(args, check=True, capture_output=True).stdout
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("video")
+    parser.add_argument("--real", type=float)
+    parser.add_argument("--fps", type=float, default=30)
+    parser.add_argument("--frame-at", type=float, default=1)
+    parser.add_argument("--png")
+    args = parser.parse_args()
+
+    info = json.loads(run("ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
+                          "-show_entries",
+                          "stream=codec_name,profile,width,height,avg_frame_rate,nb_read_frames,duration,"
+                          "bit_rate,color_space,color_transfer,color_primaries,color_range"
+                          ":format=duration:frame=pts_time",
+                          "-of", "json", args.video))
+    stream = info["streams"][0]
+    times = [float(f["pts_time"]) for f in info["frames"]]
+    print(json.dumps({k: v for k, v in stream.items() if not isinstance(v, (dict, list))}))
+
+    check(stream["codec_name"] == "h264", f"codec {stream['codec_name']}")
+    check((stream["width"], stream["height"]) == (W, H), f"size {stream['width']}x{stream['height']}")
+    numerator, denominator = map(int, stream["avg_frame_rate"].split("/"))
+    average = numerator / denominator
+    check(abs(average - args.fps) < args.fps * 0.02, f"average frame rate {average:.3f}")
+
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    check(min(gaps) > 0, f"timestamps strictly increase ({len(times)} frames, "
+                         f"gap min {min(gaps) * 1000:.1f} ms, max {max(gaps) * 1000:.1f} ms)")
+    if args.real:
+        duration = float(info["format"]["duration"])
+        difference = duration - args.real
+        check(abs(difference) <= 0.1, f"duration {duration:.3f} s, real {args.real:.3f} s, difference {difference:+.3f} s")
+
+    decode = ["ffmpeg", "-v", "error", "-ss", str(args.frame_at), "-i", args.video, "-frames:v", "1",
+              "-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int"]
+    pixels = run(*decode, "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+    if args.png:
+        run(*decode, "-pix_fmt", "rgb24", "-y", args.png)
+
+    def pixel(x, y):
+        i = (y * W + x) * 3
+        return pixels[i:i + 3]
+
+    for name, (cx, cy, expected) in PATCHES.items():
+        samples = [pixel(x, y) for y in range(cy - 40, cy + 40, 4) for x in range(cx - 40, cx + 40, 4)]
+        mean = [sum(s[c] for s in samples) / len(samples) for c in range(3)]
+        off = max(abs(m - e) for m, e in zip(mean, expected))
+        check(off <= TOLERANCE, f"{name} {tuple(round(m, 1) for m in mean)} expected {expected}, off by {off:.1f}")
+
+    def bright(x0, y0, x1, y1):
+        return sum(min(pixel(x, y)) > 200 for y in range(y0, y1, 2) for x in range(x0, x1, 2))
+
+    corners = {
+        "top left": bright(0, 0, W // 2, 160),
+        "top right": bright(W // 2, 0, W, 160),
+        "bottom left": bright(0, H - 160, W // 3, H),
+        "bottom right": bright(2 * W // 3, H - 160, W, H),
+    }
+    check(corners["top left"] > 100 and sum(corners.values()) == corners["top left"],
+          f"white text only in the top-left corner {corners}")
+    sys.exit(failed)
+
+
+if __name__ == "__main__":
+    main()

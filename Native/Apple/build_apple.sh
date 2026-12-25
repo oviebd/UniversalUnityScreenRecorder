@@ -1,0 +1,48 @@
+#!/bin/bash
+# Builds the universal macOS bundle and copies the sources for iOS.
+# Usage: UNITY=/path/to/Unity.app/Contents/MacOS/Unity Native/Apple/build_apple.sh
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+plugins="$here/../../Packages/com.sunshine.camerarecorder/Plugins"
+unity="${UNITY:-/Applications/Unity/Hub/Editor/6000.7.1f1/Unity.app/Contents/MacOS/Unity}"
+contents="$(dirname "$(dirname "$unity")")"
+
+headers=""
+for dir in "$contents/Resources/PluginAPI" "$contents/PluginAPI"; do
+  if [ -f "$dir/IUnityGraphicsMetal.h" ]; then headers="$dir"; fi
+done
+if [ -z "$headers" ]; then echo "Unity plugin headers not found under $contents" >&2; exit 1; fi
+
+bundle="$plugins/macOS/SSCameraRecorder.bundle"
+mkdir -p "$bundle/Contents/MacOS"
+
+xcrun -sdk macosx clang++ -bundle -std=c++17 -fobjc-arc -O2 -Wall -Wextra -Werror \
+  -fvisibility=hidden -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 \
+  -isystem "$headers" "$here/SSCRRecorder.mm" "$here/SSCRPlugin.mm" \
+  -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework Metal \
+  -o "$bundle/Contents/MacOS/SSCameraRecorder"
+
+cat > "$bundle/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>SSCameraRecorder</string>
+  <key>CFBundleIdentifier</key><string>com.sunshine.camerarecorder.macos</string>
+  <key>CFBundleName</key><string>SSCameraRecorder</string>
+  <key>CFBundlePackageType</key><string>BNDL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+</dict>
+</plist>
+PLIST
+codesign --force --sign - "$bundle"
+
+mkdir -p "$plugins/iOS"
+for file in SSCRRecorder.h SSCRRecorder.mm SSCRPlugin.mm; do
+  { echo "// GENERATED COPY of Native/Apple/$file. Do not edit."; cat "$here/$file"; } > "$plugins/iOS/$file"
+done
+
+echo "Built $bundle"

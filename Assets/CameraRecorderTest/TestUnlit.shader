@@ -1,0 +1,23 @@
+// Flat color for both the Built-in pipeline and URP. No lighting, fog or tonemapping.
+Shader "Hidden/SSCR/TestUnlit"
+{
+    Properties { _Color ("Color", Color) = (1, 1, 1, 1) }
+    SubShader
+    {
+        Tags { "RenderType" = "Opaque" }
+        Pass
+        {
+            Cull Off
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            fixed4 _Color;
+
+            float4 vert (float4 vertex : POSITION) : SV_POSITION { return UnityObjectToClipPos(vertex); }
+            fixed4 frag () : SV_Target { return _Color; }
+            ENDCG
+        }
+    }
+}

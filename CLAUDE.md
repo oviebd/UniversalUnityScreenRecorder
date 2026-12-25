@@ -21,7 +21,7 @@ and may be merged later. So:
 - Render pipelines: Built-in and URP first, HDRP later
 - Minimum OS: iOS 14, macOS 11, Android API 24, Windows 10 x64
 - Package id: `com.sunshine.camerarecorder`
-- Unity editor path: `UNITY=/Applications/Unity/Hub/Editor/<version>/Unity.app/Contents/MacOS/Unity`
+- Unity editor path: `UNITY=/Applications/Unity/Hub/Editor/6000.7.1f1/Unity.app/Contents/MacOS/Unity`
 
 If a value above is still a placeholder when you need it, ask. Do not guess.
 
@@ -111,7 +111,7 @@ Close the Unity editor for this project before running batch mode.
 
 # Player build; BuildScript lives in Editor/ and must exit non-zero on failure
 "$UNITY" -batchmode -quit -projectPath . -buildTarget StandaloneOSX \
-  -executeMethod BuildScript.BuildMac -logFile -
+  -executeMethod SunShine.CameraRecorder.Editor.BuildScript.BuildMac -logFile -
 
 # Inspect a recording
 ffprobe -v error -count_frames -show_entries \
