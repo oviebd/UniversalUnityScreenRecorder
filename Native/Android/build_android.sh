@@ -11,6 +11,8 @@ player="${unity%/Unity.app/*}/PlaybackEngines/AndroidPlayer"
 export JAVA_HOME="$player/OpenJDK" ANDROID_HOME="$player/SDK" SSCR_NDK="$player/NDK"
 SSCR_NDK_VERSION="$(sed -n "s/^Pkg.Revision *= *//p" "$SSCR_NDK/source.properties")"
 export SSCR_NDK_VERSION
+export SSCR_PLUGIN_API="${unity%/MacOS/Unity}/Resources/PluginAPI"
+[ -d "$SSCR_PLUGIN_API" ] || SSCR_PLUGIN_API="${unity%/MacOS/Unity}/PluginAPI"
 unset ANDROID_SDK_ROOT
 launcher="$(ls "$player"/Tools/gradle/lib/gradle-launcher-*.jar)"
 "$JAVA_HOME/bin/java" -classpath "$launcher" org.gradle.launcher.GradleMain \

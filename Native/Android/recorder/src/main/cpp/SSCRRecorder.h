@@ -9,6 +9,7 @@
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaMuxer.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -19,6 +20,7 @@
 
 class SSCRAudioRing;
 class SSCRAudioTimeline;
+class SSCRVulkanFrames;
 
 // Same values as BackendState in IRecorderBackend.cs.
 enum SSCRState : int32_t {
@@ -70,13 +72,13 @@ enum SSCRFrameRequest : int32_t {
 
 int64_t SSCRHostNow();
 
-/// One recording. A frame is reserved on the main thread and copied on Unity's render thread into
-/// a shared GPU buffer. The video thread, which has its own EGL context, draws that buffer into
+/// One recording. A frame is reserved on the main thread and copied on Unity's render thread, with
+/// OpenGL ES into a shared GPU buffer and with Vulkan into memory that the CPU can read. The video thread, which has its own EGL context, draws that buffer into
 /// the encoder. The writer thread moves encoded data and sound into the file. Only those two
 /// private threads ever wait.
 class SSCRRecorder : public std::enable_shared_from_this<SSCRRecorder> {
 public:
-    SSCRRecorder(const SSCRConfig &config, std::string path, GLuint texture);
+    SSCRRecorder(const SSCRConfig &config, std::string path, void *texture, bool vulkan);
     ~SSCRRecorder();
 
     /// Opens the encoder on the writer thread. Watch the status for the result.
@@ -87,10 +89,11 @@ public:
     int BeginFrame();
     void AbortFrame(int buffer);
 
-    /// Render thread, with Unity's context current. Leaves Unity's GL state as it was.
+    /// Render thread, with Unity's context current. Leaves Unity's graphics state as it was.
     void CopyFrame(int buffer, int64_t timestampNs);
-    /// Render thread. Deletes the GL objects that CopyFrame made in Unity's context.
-    void ReleaseCopyTargets();
+    /// Render thread, after Cancel or the end. Frees what belongs to Unity's context or device.
+    /// False when the GPU or a thread still needs it; then call this again in a later frame.
+    bool ReleaseCopyTargets();
 
     /// Null when audio is not recorded.
     std::shared_ptr<SSCRAudioRing> AudioRing() const { return _ring; }
@@ -117,7 +120,7 @@ private:
     struct Job {
         int buffer;
         int64_t timestampNs;
-        EGLSyncKHR copied;
+        EGLSyncKHR copied;  // not used with Vulkan
     };
     struct ClockMark {
         int64_t hostNs;
@@ -148,10 +151,18 @@ private:
     // Video thread.
     void RunVideo();
     std::string OpenVideoThread();
+    std::string OpenSharedBuffers();
+    std::string OpenSharedBuffer(Buffer &buffer, uint64_t usage);
+    std::string OpenVulkanBuffers();
+    /// Waits until the GPU has copied the frame. False when it will not be used.
+    bool WaitForCopy(const Job &job);
+    bool UploadFrame(int index);
     void DrawFrame(const Job &job);
     void CloseVideoThread();
 
     bool EnsureCopyTarget(Buffer &buffer);
+    EGLSyncKHR CopyWithOpenGl(int index);
+    bool CopyWithVulkan(int index);
     /// Any thread. The first problem ends the recording.
     bool Problem(SSCRErrorCode code, const std::string &message);
     bool Ended();
@@ -159,7 +170,8 @@ private:
 
     const SSCRConfig _config;
     const std::string _path;
-    const GLuint _source;
+    const GLuint _source;  // OpenGL ES
+    const std::unique_ptr<SSCRVulkanFrames> _vulkan;  // null with OpenGL ES
     const EGLDisplay _display;
     std::shared_ptr<SSCRAudioRing> _ring;
 
@@ -184,6 +196,7 @@ private:
     int64_t _audioSilent = 0;
 
     Buffer _buffers[kBufferCount];
+    std::atomic<bool> _threadsDone{false};
 
     // Render thread.
     int _sourceIsSrgb = -1;
@@ -198,6 +211,7 @@ private:
     EGLSurface _surface = EGL_NO_SURFACE;
     GLuint _program = 0;
     GLuint _vertexArray = 0;
+    Buffer _upload;  // Vulkan only
 
     // Writer thread.
     int _file = -1;

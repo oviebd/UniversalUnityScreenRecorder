@@ -2,6 +2,7 @@
 
 #include "SSCRAudioRing.h"
 #include "SSCRAudioTimeline.h"
+#include "SSCRVulkan.h"
 
 #include <GLES2/gl2ext.h>
 #include <errno.h>
@@ -253,17 +254,20 @@ int64_t SSCRHostNow() {
     return now.tv_sec * kSecond + now.tv_nsec;
 }
 
-SSCRRecorder::SSCRRecorder(const SSCRConfig &config, std::string path, GLuint texture)
-    : _config(config), _path(std::move(path)), _source(texture), _display(eglGetDisplay(EGL_DEFAULT_DISPLAY)) {
+SSCRRecorder::SSCRRecorder(const SSCRConfig &config, std::string path, void *texture, bool vulkan)
+    : _config(config), _path(std::move(path)), _source(vulkan ? 0 : (GLuint)reinterpret_cast<uintptr_t>(texture)),
+      _vulkan(vulkan ? new SSCRVulkanFrames(texture, config.width, config.height, kBufferCount) : nullptr), _display(eglGetDisplay(EGL_DEFAULT_DISPLAY)) {
     if (config.recordAudio) _ring = std::make_shared<SSCRAudioRing>((int64_t)config.audioSampleRate * kRingSeconds);
 }
 
 SSCRRecorder::~SSCRRecorder() {
     // Textures made from an image keep its memory alive on their own.
-    for (Buffer &buffer : _buffers) {
+    auto release = [this](Buffer &buffer) {
         if (buffer.image != EGL_NO_IMAGE_KHR) GetEgl().destroyImage(_display, buffer.image);
         if (buffer.memory) AHardwareBuffer_release(buffer.memory);
-    }
+    };
+    for (Buffer &buffer : _buffers) release(buffer);
+    release(_upload);
 }
 
 void SSCRRecorder::Start() {
@@ -370,7 +374,8 @@ bool SSCRRecorder::EnsureCopyTarget(Buffer &buffer) {
                    Format("The GPU driver cannot draw into a shared buffer (0x%x).", status));
 }
 
-void SSCRRecorder::CopyFrame(int index, int64_t timestampNs) {
+/// Returns EGL_NO_SYNC_KHR when nothing was copied.
+EGLSyncKHR SSCRRecorder::CopyWithOpenGl(int index) {
     EGLSyncKHR copied = EGL_NO_SYNC_KHR;
     EGLContext current = eglGetCurrentContext();
     // Objects made in a context that Unity has replaced no longer exist.
@@ -400,32 +405,46 @@ void SSCRRecorder::CopyFrame(int index, int64_t timestampNs) {
             glFlush();  // so that the fence can be reached
         }
     }
-    if (copied == EGL_NO_SYNC_KHR) {
-        AbortFrame(index);
-        return;
+    return copied;
+}
+
+bool SSCRRecorder::CopyWithVulkan(int index) {
+    if (Ended()) return false;
+    std::string problem = _vulkan->Record(index);
+    return problem.empty() || Problem(SSCRErrorEncodingFailed, problem);
+}
+
+void SSCRRecorder::CopyFrame(int index, int64_t timestampNs) {
+    EGLSyncKHR copied = EGL_NO_SYNC_KHR;
+    bool usable;
+    if (_vulkan) {
+        usable = CopyWithVulkan(index);
+    } else {
+        copied = CopyWithOpenGl(index);
+        usable = copied != EGL_NO_SYNC_KHR;
     }
-    {
+    if (usable) {
         std::lock_guard<std::mutex> lock(_mutex);
-        if (!_videoDone) {
-            _jobs.push_back({index, timestampNs, copied});
-            copied = EGL_NO_SYNC_KHR;
-        }
+        usable = !_videoDone;  // else too late, the encoder is closed
+        if (usable) _jobs.push_back({index, timestampNs, copied});
     }
-    if (copied != EGL_NO_SYNC_KHR) {  // too late, the encoder is closed
-        GetEgl().destroySync(_display, copied);
+    if (!usable) {
+        if (copied != EGL_NO_SYNC_KHR) GetEgl().destroySync(_display, copied);
         AbortFrame(index);
         return;
     }
     _changed.notify_all();
 }
 
-void SSCRRecorder::ReleaseCopyTargets() {
-    if (_copyContext == EGL_NO_CONTEXT || eglGetCurrentContext() != _copyContext) return;
+bool SSCRRecorder::ReleaseCopyTargets() {
+    if (_vulkan) return _threadsDone && _vulkan->Close();
+    if (_copyContext == EGL_NO_CONTEXT || eglGetCurrentContext() != _copyContext) return true;
     for (Buffer &buffer : _buffers) {
         if (buffer.copyFramebuffer) glDeleteFramebuffers(1, &buffer.copyFramebuffer);
         if (buffer.copyTexture) glDeleteTextures(1, &buffer.copyTexture);
         buffer.copyFramebuffer = buffer.copyTexture = 0;
     }
+    return true;
 }
 
 // ---------------------------------------------------------------- Video thread
@@ -468,7 +487,7 @@ void SSCRRecorder::RunVideo() {
     lock.unlock();
 
     for (const Job &job : unused) {
-        GetEgl().destroySync(_display, job.copied);
+        if (!_vulkan) GetEgl().destroySync(_display, job.copied);
         EndFrame(job.buffer, true);
     }
     CloseVideoThread();
@@ -507,42 +526,100 @@ std::string SSCRRecorder::OpenVideoThread() {
     glViewport(0, 0, _config.width, _config.height);
     glDisable(GL_DITHER);
 
+    problem = _vulkan ? OpenVulkanBuffers() : OpenSharedBuffers();
+    if (!problem.empty()) return problem;
+    GLenum error = glGetError();
+    return error == GL_NO_ERROR ? "" : Format("OpenGL ES setup failed (0x%x).", error);
+}
+
+std::string SSCRRecorder::OpenVulkanBuffers() {
+    std::string problem = _vulkan->Open();
+    if (!problem.empty()) return problem;
+    // One is enough: every draw is complete before the next upload.
+    return OpenSharedBuffer(_upload, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN);
+}
+
+std::string SSCRRecorder::OpenSharedBuffers() {
+    for (Buffer &buffer : _buffers) {
+        std::string problem = OpenSharedBuffer(buffer, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT);
+        if (!problem.empty()) return problem;
+    }
+    return "";
+}
+
+std::string SSCRRecorder::OpenSharedBuffer(Buffer &buffer, uint64_t usage) {
+    const Egl &egl = GetEgl();
     AHardwareBuffer_Desc description = {};
     description.width = (uint32_t)_config.width;
     description.height = (uint32_t)_config.height;
     description.layers = 1;
     description.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
-    description.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT;
-    for (Buffer &buffer : _buffers) {
-        int result = AHardwareBuffer_allocate(&description, &buffer.memory);
-        if (result != 0) return Format("Could not allocate a %dx%d GPU buffer (%d).", _config.width, _config.height, result);
-        const EGLint keep[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
-        buffer.image = egl.createImage(_display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID,
-                                       egl.getNativeClientBuffer(buffer.memory), keep);
-        if (buffer.image == EGL_NO_IMAGE_KHR) return Format("eglCreateImageKHR failed (0x%x).", eglGetError());
-        glGenTextures(1, &buffer.drawTexture);
-        glBindTexture(GL_TEXTURE_2D, buffer.drawTexture);
-        egl.imageTargetTexture(GL_TEXTURE_2D, buffer.image);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    description.usage = usage;
+    int result = AHardwareBuffer_allocate(&description, &buffer.memory);
+    if (result != 0) return Format("Could not allocate a %dx%d GPU buffer (%d).", _config.width, _config.height, result);
+    const EGLint keep[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
+    buffer.image = egl.createImage(_display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID,
+                                   egl.getNativeClientBuffer(buffer.memory), keep);
+    if (buffer.image == EGL_NO_IMAGE_KHR) return Format("eglCreateImageKHR failed (0x%x).", eglGetError());
+    glGenTextures(1, &buffer.drawTexture);
+    glBindTexture(GL_TEXTURE_2D, buffer.drawTexture);
+    egl.imageTargetTexture(GL_TEXTURE_2D, buffer.image);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    return "";
+}
+
+bool SSCRRecorder::WaitForCopy(const Job &job) {
+    if (!_vulkan) {
+        EGLint waited = GetEgl().clientWaitSync(_display, job.copied, 0, (EGLTimeKHR)kGpuWaitNs);
+        GetEgl().destroySync(_display, job.copied);
+        return waited == EGL_CONDITION_SATISFIED_KHR;
     }
-    GLenum error = glGetError();
-    return error == GL_NO_ERROR ? "" : Format("OpenGL ES setup failed (0x%x).", error);
+    // Unity submits the copy at the end of its frame, which can take long while a scene loads.
+    // Other frames are dropped meanwhile.
+    while (true) {
+        SSCRVulkanFrames::Progress progress = _vulkan->Check(job.buffer);
+        if (progress == SSCRVulkanFrames::Copied) return true;
+        if (progress == SSCRVulkanFrames::Lost) return Problem(SSCRErrorEncodingFailed, "Unity's Vulkan device was lost.");
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            if (_state == SSCRStateCancelled || _problemCode != SSCRErrorNone) return false;
+            if (_state == SSCRStateFinishing && SSCRHostNow() > _stopHostNs + kFrameWaitNs) return false;
+        }
+        usleep(1000);
+    }
+}
+
+/// Copies the frame with the CPU, because not every OpenGL ES driver can read Vulkan's memory.
+bool SSCRRecorder::UploadFrame(int index) {
+    AHardwareBuffer_Desc description;
+    AHardwareBuffer_describe(_upload.memory, &description);
+    void *target = nullptr;
+    int result = AHardwareBuffer_lock(_upload.memory, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, &target);
+    if (result != 0 || !target) return Problem(SSCRErrorEncodingFailed, Format("Could not write to a GPU buffer (%d).", result));
+    size_t row = (size_t)_config.width * 4, targetRow = (size_t)description.stride * 4;
+    bool copied = _vulkan->Read(index, [&](const void *pixels) {
+        for (int y = 0; y < _config.height; y++)
+            memcpy((uint8_t *)target + y * targetRow, (const uint8_t *)pixels + y * row, row);
+    });
+    AHardwareBuffer_unlock(_upload.memory, nullptr);
+    return copied;
 }
 
 void SSCRRecorder::DrawFrame(const Job &job) {
     const Egl &egl = GetEgl();
-    EGLint waited = egl.clientWaitSync(_display, job.copied, 0, (EGLTimeKHR)kGpuWaitNs);
-    egl.destroySync(_display, job.copied);
+    bool copied = WaitForCopy(job);
     int64_t last;
     {
         std::lock_guard<std::mutex> lock(_mutex);
         last = _lastTimestampNs;
     }
     // MediaCodec counts microseconds, and two frames must not share one.
-    bool usable = waited == EGL_CONDITION_SATISFIED_KHR && (last < 0 || job.timestampNs / 1000 > last / 1000);
+    bool usable = copied && (last < 0 || job.timestampNs / 1000 > last / 1000);
+    if (usable && _vulkan) usable = UploadFrame(job.buffer);
     if (usable) {
-        glBindTexture(GL_TEXTURE_2D, _buffers[job.buffer].drawTexture);
+        // Binding also makes what others wrote to the buffer visible.
+        glBindTexture(GL_TEXTURE_2D, _vulkan ? _upload.drawTexture : _buffers[job.buffer].drawTexture);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         EGLSyncKHR drawn = egl.createSync(_display, EGL_SYNC_FENCE_KHR, nullptr);
         egl.presentationTime(_display, _surface, job.timestampNs);
@@ -562,7 +639,14 @@ void SSCRRecorder::DrawFrame(const Job &job) {
 }
 
 void SSCRRecorder::CloseVideoThread() {
-    // Deleting the context also deletes its textures and program.
+    // Some drivers keep objects that are not deleted before their context.
+    if (_context != EGL_NO_CONTEXT && eglGetCurrentContext() == _context) {
+        for (Buffer &buffer : _buffers) glDeleteTextures(1, &buffer.drawTexture);
+        glDeleteTextures(1, &_upload.drawTexture);
+        glDeleteVertexArrays(1, &_vertexArray);
+        glDeleteProgram(_program);
+        glFinish();
+    }
     eglMakeCurrent(_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     if (_surface != EGL_NO_SURFACE) eglDestroySurface(_display, _surface);
     if (_context != EGL_NO_CONTEXT) eglDestroyContext(_display, _context);
@@ -584,6 +668,7 @@ void SSCRRecorder::RunWriter() {
     // Stopping the encoder also frees a video thread that waits for it.
     if (Ended() && _video) AMediaCodec_stop(_video);
     if (video.joinable()) video.join();
+    _threadsDone = true;
     Close();
 
     bool keep;

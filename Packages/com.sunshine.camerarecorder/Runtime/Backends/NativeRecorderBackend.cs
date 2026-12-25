@@ -67,11 +67,17 @@ namespace SunShine.CameraRecorder
         IntPtr _renderEvent;
 
 #if UNITY_ANDROID && !UNITY_EDITOR
-        // Not a frame: makes the render thread delete GL objects of finished recordings.
+        // Not a frame: makes the render thread free graphics objects of finished recordings.
         const int CollectEvent = 1000;
 
-        const string Requirement = "OpenGLES3 (Player Settings > Android > Graphics APIs; Vulkan is not supported yet)";
-        public static bool IsSupported => SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3;
+        [DllImport(Library)] static extern int SSCR_NeedsCollect();
+        static readonly UnityEngine.Events.UnityAction s_collect = Collect;
+        static IntPtr s_collectFunction;
+
+        const string Requirement = "Vulkan or OpenGLES3";
+        static bool IsVulkan => SystemInfo.graphicsDeviceType == GraphicsDeviceType.Vulkan;
+        static bool IsReady => SSCR_IsReady() == (IsVulkan ? 2 : 1);
+        public static bool IsSupported => IsVulkan || SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3;
 
         public GraphicsFormat SourceFormat(bool linear) =>
             linear ? GraphicsFormat.R8G8B8A8_SRGB : GraphicsFormat.R8G8B8A8_UNorm;
@@ -82,8 +88,16 @@ namespace SunShine.CameraRecorder
             Debug.Log("[CameraRecorder] App entered the background. Finishing the recording.");
             Stop(elapsed);
         }
+
+        // The GPU may need a few more frames before its memory can be freed.
+        static void Collect()
+        {
+            if (SSCR_NeedsCollect() != 0) GL.IssuePluginEvent(s_collectFunction, CollectEvent);
+            else Application.onBeforeRender -= s_collect;
+        }
 #else
         const string Requirement = "Metal";
+        static bool IsReady => SSCR_IsReady() != 0;
         public static bool IsSupported => SystemInfo.graphicsDeviceType == GraphicsDeviceType.Metal;
 
         public GraphicsFormat SourceFormat(bool linear) =>
@@ -104,7 +118,7 @@ namespace SunShine.CameraRecorder
             if (!IsSupported)
                 throw new RecorderException(RecorderErrorCode.NotSupported,
                     $"Recording needs {Requirement}, but the graphics API is {SystemInfo.graphicsDeviceType}.");
-            if (SSCR_IsReady() == 0)
+            if (!IsReady)
                 throw new RecorderException(RecorderErrorCode.PluginNotLoaded,
                     "The native plugin did not receive Unity's graphics interface.");
 
@@ -194,7 +208,10 @@ namespace SunShine.CameraRecorder
             SSCR_Release(_session);
             _session = 0;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            GL.IssuePluginEvent(_renderEvent, CollectEvent);
+            s_collectFunction = _renderEvent;
+            Application.onBeforeRender -= s_collect;
+            Application.onBeforeRender += s_collect;
+            Collect();
 #endif
         }
 

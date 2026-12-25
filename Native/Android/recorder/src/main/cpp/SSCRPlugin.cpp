@@ -2,6 +2,10 @@
 #include "SSCRRecorder.h"
 
 #include "SSCRAudioSinks.h"
+#include "SSCRVulkan.h"
+
+#include "IUnityGraphics.h"
+#include "IUnityInterface.h"
 
 #include <string.h>
 
@@ -30,8 +34,11 @@ std::mutex g_mutex;  // guards everything below
 Slot g_slots[kSlotCount];
 std::unordered_map<int, std::shared_ptr<SSCRRecorder>> g_recorders;
 std::unordered_map<int, int> g_sinkOfSession;
-std::vector<std::shared_ptr<SSCRRecorder>> g_released;  // still own objects in Unity's GL context
+std::vector<std::shared_ptr<SSCRRecorder>> g_released;  // still own objects in Unity's context or device
 int g_nextId = 1;
+
+IUnityInterfaces *g_interfaces = nullptr;
+IUnityGraphics *g_graphics = nullptr;
 
 std::shared_ptr<SSCRRecorder> Find(int session) {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -54,27 +61,58 @@ void OnRenderEvent(int event) {
             std::lock_guard<std::mutex> lock(g_mutex);
             released.swap(g_released);
         }
-        for (const auto &recorder : released) recorder->ReleaseCopyTargets();
+        for (const auto &recorder : released) {
+            if (recorder->ReleaseCopyTargets()) continue;
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_released.push_back(recorder);
+        }
         return;
     }
     Slot slot = TakeSlot(event);
     if (slot.recorder) slot.recorder->CopyFrame(slot.buffer, slot.timestampNs);
 }
 
+void UNITY_INTERFACE_API OnDeviceEvent(UnityGfxDeviceEventType event) {
+    if (event == kUnityGfxDeviceEventInitialize && g_graphics->GetRenderer() == kUnityGfxRendererVulkan)
+        SSCRVulkanOpenDevice(g_interfaces);
+    else if (event == kUnityGfxDeviceEventShutdown)
+        SSCRVulkanCloseDevice();
+}
+
 }  // namespace
+
+extern "C" void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginLoad(IUnityInterfaces *interfaces) {
+    g_interfaces = interfaces;
+    g_graphics = interfaces ? interfaces->Get<IUnityGraphics>() : nullptr;
+    if (!g_graphics) return;
+    g_graphics->RegisterDeviceEventCallback(OnDeviceEvent);
+    OnDeviceEvent(kUnityGfxDeviceEventInitialize);  // the device exists already
+}
+
+extern "C" void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginUnload() {
+    if (g_graphics) g_graphics->UnregisterDeviceEventCallback(OnDeviceEvent);
+    SSCRVulkanCloseDevice();
+    g_graphics = nullptr;
+}
 
 SSCR_EXPORT void SSCR_RegisterPlugin() {}
 
-SSCR_EXPORT int SSCR_IsReady() { return 1; }
+/// 1 when OpenGL ES can be used, 2 when Unity's Vulkan device can.
+SSCR_EXPORT int SSCR_IsReady() { return SSCRVulkanIsOpen() ? 2 : 1; }
+
+/// Not zero while the collect event has something left to free.
+SSCR_EXPORT int SSCR_NeedsCollect() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return !g_released.empty();
+}
 
 /// Returns a session id, or 0 with *errorCode set.
 SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *texture, int *errorCode) {
-    auto name = (GLuint)reinterpret_cast<uintptr_t>(texture);
-    if (name == 0) {
+    if (!texture) {
         *errorCode = SSCRErrorUnsupportedTexture;
         return 0;
     }
-    auto recorder = std::make_shared<SSCRRecorder>(*config, path, name);
+    auto recorder = std::make_shared<SSCRRecorder>(*config, path, texture, SSCRVulkanIsOpen());
     int session;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
