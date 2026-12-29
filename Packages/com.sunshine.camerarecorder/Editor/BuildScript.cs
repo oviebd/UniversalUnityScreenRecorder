@@ -24,6 +24,7 @@ namespace SunShine.CameraRecorder.Editor
     {
         const string DefaultScene = "Assets/CameraRecorderTest/RecorderTest.unity";
         const string TestAppId = "com.sunshine.camerarecorder.test";
+        const string MicrophoneText = "Your voice can be recorded with the game.";
         const string PluginRoot = "Packages/com.sunshine.camerarecorder/Plugins/";
 
         public static void BuildMac()
@@ -120,6 +121,7 @@ namespace SunShine.CameraRecorder.Editor
             try
             {
                 ConfigurePlugins();
+                PlayerSettings.iOS.microphoneUsageDescription = MicrophoneText; // also used by macOS
                 PlayerSettings.colorSpace = Option("-sscr-colorspace", "linear") == "gamma"
                     ? ColorSpace.Gamma
                     : ColorSpace.Linear;
@@ -194,7 +196,7 @@ namespace SunShine.CameraRecorder.Editor
                 importer.SetCompatibleWithPlatform(BuildTarget.StandaloneWindows64, true);
                 importer.SetPlatformData(BuildTarget.StandaloneWindows64, "CPU", "x86_64");
             });
-            foreach (string file in new[] { "SSCRApi.h", "SSCRAudioRing.h", "SSCRAudioSinks.h", "SSCRAudioTimeline.h", "SSCRRecorder.h", "SSCRRecorder.mm", "SSCRPlugin.mm" })
+            foreach (string file in new[] { "SSCRApi.h", "SSCRAudioMixer.h", "SSCRAudioRing.h", "SSCRAudioSinks.h", "SSCRAudioTimeline.h", "SSCRMicrophone.h", "SSCRMicrophone.mm", "SSCRRecorder.h", "SSCRRecorder.mm", "SSCRPlugin.mm" })
             {
                 Configure("iOS/" + file, importer =>
                 {

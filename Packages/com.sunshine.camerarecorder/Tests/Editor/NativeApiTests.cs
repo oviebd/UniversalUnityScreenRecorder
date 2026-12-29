@@ -47,7 +47,8 @@ namespace SunShine.CameraRecorder.Tests
         [TestCase("SSCRState", "SSCRState", typeof(BackendState))]
         [TestCase("SSCRErrorCode", "SSCRError", typeof(RecorderErrorCode))]
         [TestCase("SSCRCodec", "SSCRCodec", typeof(VideoCodec))]
-        [TestCase("SSCRCapability", "SSCRCapability", typeof(BackendCapabilities))]
+        [TestCase("SSCRCapability", "SSCRCapability", typeof(RecorderCapabilities))]
+        [TestCase("SSCRPermission", "SSCRPermission", typeof(BackendPermission))]
         public void EnumsMatchHeader(string name, string prefix, Type type)
         {
             string body = Regex.Match(s_header, $@"enum {name} : int32_t \{{(.*?)\}};", RegexOptions.Singleline).Groups[1].Value;

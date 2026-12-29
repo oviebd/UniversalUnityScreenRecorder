@@ -11,7 +11,7 @@
 #define SSCR_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 
-const int32_t SSCR_API_VERSION = 1;
+const int32_t SSCR_API_VERSION = 2;
 
 /// Same values as BackendState in IRecorderBackend.cs.
 enum SSCRState : int32_t {
@@ -35,6 +35,7 @@ enum SSCRErrorCode : int32_t {
     SSCRErrorUnsupportedTexture = 10,
     SSCRErrorEncoderSetupFailed = 11,
     SSCRErrorEncodingFailed = 12,
+    SSCRErrorMicrophonePermissionDenied = 14,
 };
 
 /// Same values as VideoCodec in IRecorderBackend.cs.
@@ -43,11 +44,19 @@ enum SSCRCodec : int32_t {
     SSCRCodecHevc = 1,
 };
 
-/// Bits returned by SSCR_GetCapabilities. Same values as BackendCapabilities in IRecorderBackend.cs.
+/// Bits returned by SSCR_GetCapabilities. Same values as RecorderCapabilities.cs.
 enum SSCRCapability : int32_t {
     SSCRCapabilityHevc = 1,
     SSCRCapabilityMicrophone = 2,
     SSCRCapabilitySaveToGallery = 4,
+};
+
+/// Answers of SSCR_GetMicrophonePermission. Same values as BackendPermission in IRecorderBackend.cs.
+enum SSCRPermission : int32_t {
+    SSCRPermissionNotAsked = 0,
+    SSCRPermissionGranted = 1,
+    SSCRPermissionDenied = 2,
+    SSCRPermissionNotDeclared = 3,  // the app lacks the text or the entry that the system requires
 };
 
 /// Answers of SSCR_BeginFrame that are not a slot.
@@ -101,6 +110,12 @@ SSCR_EXPORT int SSCR_IsReady();
 /// SSCRCapability bits of this device.
 SSCR_EXPORT int SSCR_GetCapabilities();
 
+/// SSCRPermission. Does not ask the user.
+SSCR_EXPORT int SSCR_GetMicrophonePermission();
+
+/// Asks the user if that has not happened yet, and returns at once. Watch the permission.
+SSCR_EXPORT void SSCR_RequestMicrophonePermission();
+
 /// Starts a recording. Returns a session id, or 0 with *errorCode set. `path` is UTF-8.
 SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *texture, int *errorCode);
 
@@ -141,6 +156,7 @@ inline SSCRErrorCode SSCRCheckConfig(const SSCRConfig &config, int capabilities)
     if (config.videoCodec != SSCRCodecH264 && config.videoCodec != SSCRCodecHevc) return SSCRErrorInvalidSettings;
     if (config.videoCodec == SSCRCodecHevc && !(capabilities & SSCRCapabilityHevc)) return SSCRErrorNotSupported;
     if (config.recordMicrophone && !(capabilities & SSCRCapabilityMicrophone)) return SSCRErrorNotSupported;
-    if (config.recordAudio && config.gameVolume != 1) return SSCRErrorNotSupported;
+    // The mixer, and with it the volume, comes with the microphone.
+    if (config.recordAudio && config.gameVolume != 1 && !(capabilities & SSCRCapabilityMicrophone)) return SSCRErrorNotSupported;
     return SSCRErrorNone;
 }

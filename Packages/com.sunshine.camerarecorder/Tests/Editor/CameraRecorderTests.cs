@@ -25,7 +25,10 @@ namespace SunShine.CameraRecorder.Tests
             public int AudioCalls;
 
             public double AppPausedAt = -1;
-            public BackendCapabilities Capabilities => BackendCapabilities.None;
+            public RecorderCapabilities Capabilities { get; set; }
+            public BackendPermission MicrophonePermission { get; set; }
+            public BackendPermission Answer;
+            public void RequestMicrophonePermission() => MicrophonePermission = Answer;
             public GraphicsFormat SourceFormat(bool linear) => GraphicsFormat.R8G8B8A8_UNorm;
             public void AppPaused(double elapsed) => AppPausedAt = elapsed;
 
@@ -59,6 +62,8 @@ namespace SunShine.CameraRecorder.Tests
         }
 
         FakeBackend _backend;
+        RecorderCapabilities _capabilities;
+        BackendPermission _permission;
         RenderTexture _source;
         CameraRecorder _recorder;
         double _now;
@@ -68,6 +73,8 @@ namespace SunShine.CameraRecorder.Tests
         public void SetUp()
         {
             _now = 10;
+            _capabilities = RecorderCapabilities.Microphone;
+            _permission = BackendPermission.Granted;
             _source = new RenderTexture(64, 64, 0);
             _source.Create();
             _path = Path.Combine(Application.temporaryCachePath, Guid.NewGuid() + ".mp4");
@@ -87,7 +94,10 @@ namespace SunShine.CameraRecorder.Tests
         {
             settings ??= new RecorderSettings { Width = 64, Height = 64 };
             settings.OutputPath ??= _path;
-            _recorder = new CameraRecorder(settings, () => _backend = new FakeBackend(), () => _now, false);
+            _recorder = new CameraRecorder(settings, () => _backend = new FakeBackend
+            {
+                Capabilities = _capabilities, MicrophonePermission = _permission
+            }, () => _now, false);
             return _recorder;
         }
 
@@ -98,6 +108,61 @@ namespace SunShine.CameraRecorder.Tests
         }
 
         static RecorderErrorCode CodeOf(TestDelegate action) => Assert.Throws<RecorderException>(action).Code;
+
+        static RecorderSettings WithMicrophone() => new RecorderSettings { Width = 64, Height = 64, RecordMicrophone = true };
+
+        [Test]
+        public void MicrophoneSettingsReachTheBackend()
+        {
+            RecorderSettings settings = WithMicrophone();
+            settings.GameVolume = 0.5f;
+            settings.MicrophoneVolume = 1.5f;
+            Create(settings).Start(_source);
+            Assert.IsTrue(_backend.Config.RecordMicrophone);
+            Assert.IsFalse(_backend.Config.RecordAudio);
+            Assert.AreEqual((0.5f, 1.5f), (_backend.Config.GameVolume, _backend.Config.MicrophoneVolume));
+            Assert.AreEqual(48000, _backend.Config.AudioSampleRate, "the game's sound is not needed");
+        }
+
+        [TestCase(BackendPermission.NotAsked, "RequestMicrophonePermissionAsync")]
+        [TestCase(BackendPermission.Denied, "privacy settings")]
+        [TestCase(BackendPermission.NotDeclared, "Usage Description")]
+        public void MissingPermissionIsExplained(int permission, string hint)
+        {
+            _permission = (BackendPermission)permission;
+            CameraRecorder recorder = Create(WithMicrophone());
+            var error = Assert.Throws<RecorderException>(() => recorder.Start(_source));
+            Assert.AreEqual(RecorderErrorCode.MicrophonePermissionDenied, error.Code);
+            StringAssert.Contains(hint, error.Message);
+            Assert.IsTrue(_backend.Disposed);
+        }
+
+        [Test]
+        public void MicrophoneIsRefusedWhereItDoesNotWork()
+        {
+            _capabilities = RecorderCapabilities.None;
+            CameraRecorder recorder = Create(WithMicrophone());
+            Assert.AreEqual(RecorderErrorCode.NotSupported, CodeOf(() => recorder.Start(_source)));
+        }
+
+        [TestCase(-0.1f)]
+        [TestCase(2.1f)]
+        [TestCase(float.NaN)]
+        public void VolumeOutOfRangeIsRejected(float volume)
+        {
+            CameraRecorder recorder = Create(new RecorderSettings { Width = 64, Height = 64, MicrophoneVolume = volume });
+            Assert.AreEqual(RecorderErrorCode.InvalidSettings, CodeOf(() => recorder.Start(_source)));
+        }
+
+        [TestCase(BackendPermission.Granted, true)]
+        [TestCase(BackendPermission.Denied, false)]
+        public void PermissionRequestReturnsTheAnswer(int answer, bool allowed)
+        {
+            var backend = new FakeBackend { Answer = (BackendPermission)answer };
+            Task<bool> task = CameraRecorder.RequestMicrophonePermissionAsync(backend);
+            Assert.IsTrue(task.IsCompleted);
+            Assert.AreEqual(allowed, task.Result);
+        }
 
         [Test]
         public void OddSizesRoundDownWithWarning()

@@ -17,7 +17,8 @@ namespace SunShine.CameraRecorder
         UnsupportedTexture = 10,
         EncoderSetupFailed = 11,
         EncodingFailed = 12,
-        Disposed = 13
+        Disposed = 13,
+        MicrophonePermissionDenied = 14
     }
 
     public sealed class RecorderException : Exception

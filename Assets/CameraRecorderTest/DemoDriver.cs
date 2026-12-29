@@ -38,8 +38,12 @@ namespace SunShine.CameraRecorder.TestApp
                 if (HasFlag("-sscr-look")) await Task.Delay(500);
                 else
                 {
-                    if (!HasFlag("-sscr-mouse")) await RunAll();
-                    await RunMouse();
+                    if (HasFlag("-sscr-mic")) await RunSounds();
+                    else
+                    {
+                        if (!HasFlag("-sscr-mouse")) await RunAll();
+                        await RunMouse();
+                    }
                 }
             }
             catch (Exception e)
@@ -104,6 +108,86 @@ namespace SunShine.CameraRecorder.TestApp
             Check(Result().StartsWith("Error: Width"), "an empty width is explained: " + Result());
             Screenshot("error");
             await Task.Delay(500);
+        }
+
+        /// <summary>The four combinations of game and microphone, and the volumes. Needs the microphone permission.</summary>
+        async Task RunSounds()
+        {
+            double seconds = double.Parse(Option("-sscr-seconds") ?? "4");
+            Field("Folder", s_folder);
+            for (int i = 0; i < 4; i++) await RecordSound($"Game{i & 1}Mic{i >> 1}", (i & 1) == 1, i > 1, 1, 1, 4);
+            await RecordSound("Quiet", true, true, 0.25f, 0, 4);
+            await RecordSound("Long", true, true, 1, 1, seconds);
+            await RecordApart(20);
+        }
+
+        /// <summary>The game and the microphone in two files at once, to compare their timing.</summary>
+        async Task RecordApart(double seconds)
+        {
+            var recorder = FindAnyObjectByType<CameraRecorderBehaviour>();
+            recorder.Settings.RecordAudio = false;
+            recorder.Settings.RecordMicrophone = true;
+            recorder.Settings.FolderName = s_folder;
+            recorder.Settings.FileName = "ApartMicrophone";
+            Field("File name", "ApartGame");
+            Get<Toggle>("Record game sound").isOn = true;
+            Get<Toggle>("Record microphone").isOn = false;
+            string second = null;
+            recorder.OnCompleted.AddListener(path => second = path);
+            recorder.StartRecording();
+            double first = recorder.ElapsedSeconds;
+            Click("Start");
+            Debug.Log($"SSCR_APART: the microphone file started {(recorder.ElapsedSeconds - first) * 1000:0.0} ms earlier at most");
+            await Task.Delay(TimeSpan.FromSeconds(seconds));
+            recorder.StopRecording();
+            Click("Stop");
+            await Finished("ApartGame");
+            for (int i = 0; i < 50 && second == null; i++) await Task.Delay(100);
+            Check(File.Exists(second), $"microphone only, by the component: {second}");
+            await RecordShifted(recorder);
+        }
+
+        /// <summary>The microphone in two files that start apart, with a pause in the second one.</summary>
+        async Task RecordShifted(CameraRecorderBehaviour early)
+        {
+            CameraRecorderBehaviour late = Instantiate(early);
+            early.Settings.FileName = "ShiftedEarly";
+            late.Settings.FileName = "ShiftedLate";
+            int files = 0;
+            early.OnCompleted.AddListener(_ => files++);
+            late.OnCompleted.AddListener(_ => files++);
+            early.StartRecording();
+            await Task.Delay(1370);
+            late.StartRecording();
+            double before = early.ElapsedSeconds - late.ElapsedSeconds;
+            await Task.Delay(8000);
+            late.PauseRecording();
+            double pausedAt = late.ElapsedSeconds;
+            await Task.Delay(1730);
+            late.ResumeRecording();
+            double after = early.ElapsedSeconds - late.ElapsedSeconds;
+            await Task.Delay(8000);
+            late.StopRecording();
+            early.StopRecording();
+            for (int i = 0; i < 50 && files < 2; i++) await Task.Delay(100);
+            Check(files == 2, "two microphone recordings at once");
+            Debug.Log($"SSCR_SHIFT: {before:0.0000} {pausedAt:0.0000} {after:0.0000}");
+        }
+
+        async Task RecordSound(string name, bool game, bool microphone, float gameVolume, float microphoneVolume, double seconds)
+        {
+            Field("File name", name);
+            Get<Toggle>("Record game sound").isOn = game;
+            Get<Toggle>("Record microphone").isOn = microphone;
+            Get<Slider>("Game volume").value = gameVolume;
+            Get<Slider>("Microphone volume").value = microphoneVolume;
+            Click("Start");
+            for (int i = 0; i < 6000 && !Progress().Contains("Recording") && Result() == ""; i++) await Task.Delay(50); // the permission
+            Check(Progress().Contains("Recording"), $"{name} records: {Result()}");
+            await Task.Delay(TimeSpan.FromSeconds(seconds));
+            if (name == "Game1Mic1") Screenshot("sound");
+            Click("Stop");
+            await Finished(name);
         }
 
         /// <summary>Clicks the record button prefab with a virtual mouse, through Unity's whole input path.</summary>

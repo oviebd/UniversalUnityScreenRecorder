@@ -21,6 +21,9 @@ namespace SunShine.CameraRecorder
         static readonly ProfilerMarker s_pollMarker = new ProfilerMarker("SSCR.Poll");
 
         const double ListenerSearchInterval = 0.5;
+        const int DefaultSampleRate = 48000;
+        const float MaxVolume = 2;
+        const int PermissionPollMilliseconds = 50;
 
         readonly RecorderSettings _settings;
         readonly Func<IRecorderBackend> _createBackend;
@@ -63,6 +66,26 @@ namespace SunShine.CameraRecorder
 
         /// <summary>True when this device and graphics API can record.</summary>
         public static bool IsSupported => RecorderBackendFactory.IsSupported;
+
+        /// <summary>The optional features that work on this device.</summary>
+        public static RecorderCapabilities Capabilities => RecorderBackendFactory.Capabilities;
+
+        /// <summary>
+        /// Asks the user for the microphone if that has not happened yet, and returns true when it may
+        /// be recorded. The system asks only once. Later the user can change it in the system settings.
+        /// </summary>
+        public static Task<bool> RequestMicrophonePermissionAsync() =>
+            (Capabilities & RecorderCapabilities.Microphone) == 0
+                ? Task.FromResult(false)
+                : RequestMicrophonePermissionAsync(RecorderBackendFactory.Create());
+
+        internal static async Task<bool> RequestMicrophonePermissionAsync(IRecorderBackend backend)
+        {
+            if (backend.MicrophonePermission == BackendPermission.NotAsked) backend.RequestMicrophonePermission();
+            while (backend.MicrophonePermission == BackendPermission.NotAsked)
+                await Task.Delay(PermissionPollMilliseconds);
+            return backend.MicrophonePermission == BackendPermission.Granted;
+        }
 
         public RecorderState State { get; private set; } = RecorderState.Idle;
 
@@ -204,6 +227,7 @@ namespace SunShine.CameraRecorder
                 _source = source;
                 _recordsCamera = camera != null;
                 _backend = _createBackend();
+                if (config.RecordMicrophone) RequireMicrophone(_backend);
                 CreateTextures(config.Width, config.Height);
                 _commands = new CommandBuffer { name = "SSCR Encode" };
                 _backend.Start(config, _encodeTexture);
@@ -243,13 +267,16 @@ namespace SunShine.CameraRecorder
             if (_settings.VideoBitrate <= 0)
                 throw new RecorderException(RecorderErrorCode.InvalidSettings,
                     $"VideoBitrate must be positive, but is {_settings.VideoBitrate}.");
-            if (_settings.RecordAudio && _settings.AudioBitrate <= 0)
+            bool hasSound = _settings.RecordAudio || _settings.RecordMicrophone;
+            if (hasSound && _settings.AudioBitrate <= 0)
                 throw new RecorderException(RecorderErrorCode.InvalidSettings,
                     $"AudioBitrate must be positive, but is {_settings.AudioBitrate}.");
             if (!(_settings.MaxDurationSeconds >= 0))
                 throw new RecorderException(RecorderErrorCode.InvalidSettings,
                     $"MaxDurationSeconds must be 0 or more, but is {_settings.MaxDurationSeconds}.");
-            int sampleRate = _settings.RecordAudio ? AudioSettings.outputSampleRate : 0;
+            RequireVolume(_settings.GameVolume, nameof(_settings.GameVolume));
+            RequireVolume(_settings.MicrophoneVolume, nameof(_settings.MicrophoneVolume));
+            int sampleRate = _settings.RecordAudio ? AudioSettings.outputSampleRate : hasSound ? DefaultSampleRate : 0;
             if (_settings.RecordAudio && sampleRate <= 0)
                 throw new RecorderException(RecorderErrorCode.NotSupported,
                     "RecordAudio needs Unity's audio system, which is disabled in this project.");
@@ -261,12 +288,41 @@ namespace SunShine.CameraRecorder
                 FrameRate = _settings.FrameRate,
                 VideoBitrate = _settings.VideoBitrate,
                 RecordAudio = _settings.RecordAudio,
+                RecordMicrophone = _settings.RecordMicrophone,
                 AudioBitrate = _settings.AudioBitrate,
                 AudioSampleRate = sampleRate,
-                GameVolume = 1,
-                MicrophoneVolume = 1,
+                GameVolume = _settings.GameVolume,
+                MicrophoneVolume = _settings.MicrophoneVolume,
                 OutputPath = OutputPath.Reserve(_settings)
             };
+        }
+
+        static void RequireVolume(float value, string name)
+        {
+            if (!(value >= 0 && value <= MaxVolume))
+                throw new RecorderException(RecorderErrorCode.InvalidSettings,
+                    $"{name} must be between 0 and {MaxVolume}, but is {value}.");
+        }
+
+        static void RequireMicrophone(IRecorderBackend backend)
+        {
+            if ((backend.Capabilities & RecorderCapabilities.Microphone) == 0)
+                throw new RecorderException(RecorderErrorCode.NotSupported,
+                    $"The microphone cannot be recorded on {Application.platform} yet.");
+            switch (backend.MicrophonePermission)
+            {
+                case BackendPermission.Granted:
+                    return;
+                case BackendPermission.NotAsked:
+                    throw new RecorderException(RecorderErrorCode.MicrophonePermissionDenied,
+                        "The user was not asked yet. Await CameraRecorder.RequestMicrophonePermissionAsync before Start.");
+                case BackendPermission.NotDeclared:
+                    throw new RecorderException(RecorderErrorCode.MicrophonePermissionDenied,
+                        "Fill in Microphone Usage Description in the Player Settings and build the app again.");
+                default:
+                    throw new RecorderException(RecorderErrorCode.MicrophonePermissionDenied,
+                        "The user did not allow the microphone. It can be changed in the system's privacy settings.");
+            }
         }
 
         static int EvenSize(int value, string name)

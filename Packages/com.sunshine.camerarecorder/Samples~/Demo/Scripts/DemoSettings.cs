@@ -19,11 +19,21 @@ namespace SunShine.CameraRecorder.Demo
         [SerializeField] InputField _audioBitrate;
         [SerializeField] Text _result;
         [SerializeField] Toggle _recordAudio;
+        [SerializeField] Slider _gameVolume;
+        [SerializeField] Toggle _recordMicrophone;
+        [SerializeField] Slider _microphoneVolume;
+        [SerializeField] Text _microphoneHint;
         [SerializeField] InputField _maxDuration;
         [SerializeField] InputField _folderName;
         [SerializeField] InputField _fileName;
 
-        void Start() => ShowPreset();
+        void Start()
+        {
+            ShowPreset();
+            if ((CameraRecorder.Capabilities & RecorderCapabilities.Microphone) != 0) return;
+            _recordMicrophone.interactable = _microphoneVolume.interactable = false;
+            _microphoneHint.text = "not on this device";
+        }
 
         /// <summary>The recorder copies its settings, so changes only count for the next recording.</summary>
         public void SetLocked(bool locked) => _group.interactable = !locked;
@@ -32,6 +42,9 @@ namespace SunShine.CameraRecorder.Demo
         {
             RecorderSettings settings = ReadQuality();
             settings.RecordAudio = _recordAudio.isOn;
+            settings.GameVolume = _gameVolume.value;
+            settings.RecordMicrophone = _recordMicrophone.isOn;
+            settings.MicrophoneVolume = _microphoneVolume.value;
             settings.MaxDurationSeconds = Number(_maxDuration, "Time limit");
             settings.FolderName = _folderName.text;
             settings.FileName = _fileName.text;

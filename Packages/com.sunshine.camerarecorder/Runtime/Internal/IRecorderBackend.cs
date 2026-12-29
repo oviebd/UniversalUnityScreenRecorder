@@ -34,14 +34,14 @@ namespace SunShine.CameraRecorder
         Hevc = 1
     }
 
-    /// <summary>What this device can do beyond H.264 and the game's sound. Same bits as SSCRCapability in SSCRApi.h.</summary>
-    [Flags]
-    internal enum BackendCapabilities
+    /// <summary>Same values as SSCRPermission in SSCRApi.h.</summary>
+    internal enum BackendPermission
     {
-        None = 0,
-        Hevc = 1,
-        Microphone = 2,
-        SaveToGallery = 4
+        NotAsked = 0,
+        Granted = 1,
+        Denied = 2,
+        /// <summary>The app lacks the text or the entry that the system requires.</summary>
+        NotDeclared = 3
     }
 
     internal struct BackendStatus
@@ -84,7 +84,13 @@ namespace SunShine.CameraRecorder
     internal interface IRecorderBackend : IDisposable
     {
         /// <summary>Valid before Start.</summary>
-        BackendCapabilities Capabilities { get; }
+        RecorderCapabilities Capabilities { get; }
+
+        /// <summary>Valid before Start, where Capabilities has Microphone.</summary>
+        BackendPermission MicrophonePermission { get; }
+
+        /// <summary>Asks the user if that has not happened yet. Does not wait for the answer.</summary>
+        void RequestMicrophonePermission();
 
         /// <summary>Format of the texture passed to Start. Valid before Start.</summary>
         GraphicsFormat SourceFormat(bool linear);

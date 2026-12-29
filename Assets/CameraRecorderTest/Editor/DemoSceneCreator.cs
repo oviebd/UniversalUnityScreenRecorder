@@ -184,6 +184,12 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             InputField video = CreateField(parent, "Video Mbit/s", "10.5", InputField.ContentType.DecimalNumber);
             InputField audio = CreateField(parent, "Sound kbit/s", "192", InputField.ContentType.IntegerNumber);
             Toggle sound = CreateToggle(parent, "Record game sound");
+            Slider gameVolume = CreateSlider(parent, "Game volume");
+            Toggle microphone = CreateToggle(parent, "Record microphone");
+            microphone.isOn = false;
+            Text hint = microphone.GetComponentInChildren<Text>(); // says when it does not work here
+            hint.color = s_text;
+            Slider microphoneVolume = CreateSlider(parent, "Microphone volume");
             InputField limit = CreateField(parent, "Time limit, s (0 = none)", "0", InputField.ContentType.DecimalNumber);
             InputField folder = CreateField(parent, "Folder", "CameraRecorder", InputField.ContentType.Standard);
             InputField file = CreateField(parent, "File name", "", InputField.ContentType.Standard);
@@ -194,7 +200,9 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             UnityEventTools.AddVoidPersistentListener(height.onValueChanged, settings.ShowPreset);
             Set(settings, ("_group", group), ("_quality", quality), ("_width", width), ("_height", height),
                 ("_result", result), ("_frameRate", rate), ("_videoBitrate", video), ("_audioBitrate", audio),
-                ("_recordAudio", sound), ("_maxDuration", limit), ("_folderName", folder), ("_fileName", file));
+                ("_recordAudio", sound), ("_gameVolume", gameVolume), ("_recordMicrophone", microphone),
+                ("_microphoneVolume", microphoneVolume), ("_microphoneHint", hint),
+                ("_maxDuration", limit), ("_folderName", folder), ("_fileName", file));
         }
 
         // ---------------------------------------------------------------- Building blocks
@@ -247,6 +255,14 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             box.anchoredPosition = new Vector2(14, -RowHeight / 2);
             ((RectTransform)toggle.graphic.transform).sizeDelta = new Vector2(26, 26);
             return toggle;
+        }
+
+        static Slider CreateSlider(Transform parent, string label)
+        {
+            var slider = Add(CreateRow(parent, label), DefaultControls.CreateSlider(Resources())).GetComponent<Slider>();
+            slider.maxValue = 2;
+            slider.value = 1;
+            return slider;
         }
 
         static Button CreateButton(Transform parent, string label, UnityAction onClick)

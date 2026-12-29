@@ -73,7 +73,15 @@ namespace SunShine.CameraRecorder.Editor
         {
             Header("Sound");
             Field("Settings.RecordAudio", "Record Game Sound", "Records what the active AudioListener hears.");
-            if (!serializedObject.FindProperty("UsePreset").boolValue && serializedObject.FindProperty("Settings.RecordAudio").boolValue)
+            bool game = serializedObject.FindProperty("Settings.RecordAudio").boolValue;
+            if (game) Volume("Settings.GameVolume", "Game Volume");
+            Field("Settings.RecordMicrophone", "Record Microphone", "Mixed with the game's sound into one track. The user is asked for permission.");
+            bool microphone = serializedObject.FindProperty("Settings.RecordMicrophone").boolValue;
+            if (microphone) Volume("Settings.MicrophoneVolume", "Microphone Volume");
+            if (microphone && string.IsNullOrEmpty(PlayerSettings.iOS.microphoneUsageDescription))
+                EditorGUILayout.HelpBox("Builds need Microphone Usage Description in the Player Settings. Without it " +
+                                        "the system does not allow the microphone.", MessageType.Warning);
+            if (!serializedObject.FindProperty("UsePreset").boolValue && (game || microphone))
                 Field("Settings.AudioBitrate", "Sound Bitrate", "Bits per second.");
         }
 
@@ -115,6 +123,9 @@ namespace SunShine.CameraRecorder.Editor
             using (new EditorGUI.DisabledScope(!enabled))
                 if (GUILayout.Button(label)) onClick();
         }
+
+        void Volume(string property, string label) =>
+            EditorGUILayout.Slider(serializedObject.FindProperty(property), 0, 2, new GUIContent(label, "Only in the file. 1 is unchanged."));
 
         void Field(string property, string label, string tooltip) =>
             EditorGUILayout.PropertyField(serializedObject.FindProperty(property), new GUIContent(label, tooltip));

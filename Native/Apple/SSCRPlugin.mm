@@ -1,5 +1,6 @@
 // The functions of SSCRApi.h for iOS and macOS, and Unity's plugin hooks.
 // Edit only in Native/Apple, then run build_apple.sh.
+#import "SSCRMicrophone.h"
 #import "SSCRRecorder.h"
 
 #include "SSCRAudioSinks.h"
@@ -93,13 +94,24 @@ SSCR_EXPORT int SSCR_IsReady() { return g_metal != nullptr; }
 
 SSCR_EXPORT int SSCR_GetApiVersion() { return SSCR_API_VERSION; }
 
+#if TARGET_OS_OSX
+/// HEVC and the gallery are not implemented here yet.
+SSCR_EXPORT int SSCR_GetCapabilities() { return SSCRCapabilityMicrophone; }
+SSCR_EXPORT int SSCR_GetMicrophonePermission() { return [SSCRMicrophone permission]; }
+SSCR_EXPORT void SSCR_RequestMicrophonePermission() { [SSCRMicrophone requestPermission]; }
+#else
 /// HEVC, the microphone and the gallery are not implemented here yet.
 SSCR_EXPORT int SSCR_GetCapabilities() { return 0; }
+SSCR_EXPORT int SSCR_GetMicrophonePermission() { return SSCRPermissionDenied; }
+SSCR_EXPORT void SSCR_RequestMicrophonePermission() {}
+#endif
 
 SSCR_EXPORT int SSCR_NeedsCollect() { return 0; }
 
 SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *texturePtr, int *errorCode) {
     SSCRErrorCode problem = SSCRCheckConfig(*config, SSCR_GetCapabilities());
+    if (problem == SSCRErrorNone && config->recordMicrophone && SSCR_GetMicrophonePermission() != SSCRPermissionGranted)
+        problem = SSCRErrorMicrophonePermissionDenied;
     if (problem != SSCRErrorNone) {
         *errorCode = problem;
         return 0;
@@ -116,8 +128,8 @@ SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *te
         int session;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
-            if (recorder.audioRing) {
-                int sink = g_sinks.Open(recorder.audioRing);
+            if (recorder.gameRing) {
+                int sink = g_sinks.Open(recorder.gameRing);
                 if (!sink) {
                     *errorCode = SSCRErrorEncoderSetupFailed;
                     return 0;

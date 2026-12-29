@@ -38,6 +38,7 @@ namespace SunShine.CameraRecorder
         public TextEvent OnFailed = new TextEvent();
 
         CameraRecorder _recorder;
+        bool _asking;
 
         public RecorderState State => _recorder?.State ?? RecorderState.Idle;
 
@@ -46,10 +47,33 @@ namespace SunShine.CameraRecorder
 
         bool IsActive => State == RecorderState.Recording || State == RecorderState.Paused;
 
-        /// <summary>Does nothing while a recording runs. Problems are logged and passed to OnFailed.</summary>
+        /// <summary>
+        /// Does nothing while a recording runs. Problems are logged and passed to OnFailed. When the
+        /// microphone is on and the user has not answered yet, the recording starts after the answer.
+        /// </summary>
         public void StartRecording()
         {
-            if (IsActive || State == RecorderState.Stopping) return;
+            if (_asking || IsActive || State == RecorderState.Stopping) return;
+            if (Settings.RecordMicrophone) AskThenBegin();
+            else Begin();
+        }
+
+        async void AskThenBegin()
+        {
+            _asking = true;
+            try
+            {
+                await CameraRecorder.RequestMicrophonePermissionAsync(); // Begin reports a refusal
+            }
+            finally
+            {
+                _asking = false;
+            }
+            if (this != null) Begin();
+        }
+
+        void Begin()
+        {
             try
             {
                 Camera camera = Camera != null ? Camera : Camera.main;

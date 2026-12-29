@@ -54,6 +54,9 @@ MonoBehaviour:
     FrameRate: 30
     VideoBitrate: 8000000
     RecordAudio: 1
+    RecordMicrophone: 0
+    GameVolume: 1
+    MicrophoneVolume: 1
     AudioBitrate: 128000
     MaxDurationSeconds: 0
     FolderName: CameraRecorder

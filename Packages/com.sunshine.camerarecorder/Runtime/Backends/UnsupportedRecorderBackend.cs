@@ -6,7 +6,9 @@ namespace SunShine.CameraRecorder
 {
     internal sealed class UnsupportedRecorderBackend : IRecorderBackend
     {
-        public BackendCapabilities Capabilities => BackendCapabilities.None;
+        public RecorderCapabilities Capabilities => RecorderCapabilities.None;
+        public BackendPermission MicrophonePermission => BackendPermission.Denied;
+        public void RequestMicrophonePermission() { }
 
         public GraphicsFormat SourceFormat(bool linear) =>
             linear ? GraphicsFormat.R8G8B8A8_SRGB : GraphicsFormat.R8G8B8A8_UNorm;

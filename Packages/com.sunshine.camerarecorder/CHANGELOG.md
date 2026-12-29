@@ -7,6 +7,9 @@
 - Events `StateChanged`, `Completed` and `Failed`, and `CameraRecorder.ElapsedSeconds`.
 - `CameraRecorderBehaviour` records without code. Its Inspector has every setting, and buttons in Play mode.
 - A prefab with a record button, and menu entries under GameObject > Camera Recorder.
+- macOS: `RecordMicrophone` records the microphone, alone or mixed with the game's sound. `GameVolume` and
+  `MicrophoneVolume` set the balance, and `RequestMicrophonePermissionAsync` asks the user.
+- `CameraRecorder.Capabilities` tells which optional features work on this device.
 - An example scene, in the Package Manager under Samples.
 - A native plugin that does not match the C# code now gives a `PluginNotLoaded` error that says so.
 - Experimental: record on 64-bit Windows 10 or newer with Direct3D 11. Tested on one PC, with an NVIDIA card.

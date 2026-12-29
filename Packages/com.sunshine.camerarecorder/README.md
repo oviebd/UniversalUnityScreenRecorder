@@ -48,6 +48,29 @@ recorder.Dispose();
 The Package Manager offers a **Demo** sample: one scene to try every setting. Read `DemoControls.cs` first.
 The sample needs the Unity UI package.
 
+## Microphone
+
+macOS only so far. `CameraRecorder.Capabilities` says whether it works, and elsewhere `Start` throws
+`NotSupported`.
+
+1. Fill in **Microphone Usage Description** in the Player Settings. The system shows this text to the user.
+   Without it the system would end the app, so `Start` throws instead.
+2. Ask before the recording. `CameraRecorderBehaviour` does this by itself.
+
+```csharp
+if (await CameraRecorder.RequestMicrophonePermissionAsync())
+    settings.RecordMicrophone = true;    // RecordAudio is separate; with both, they are mixed
+settings.GameVolume = 0.6f;              // 0 to 2, only in the file
+settings.MicrophoneVolume = 1.2f;
+```
+
+- It records the system's default microphone. If that is unplugged, the new default one takes over.
+- Opening it takes a moment, so about the first third of a second has no voice.
+- It stays open during a pause, and macOS shows its orange dot. Nothing from the pause is in the file.
+- With speakers, the microphone also hears the game. Headphones avoid this echo.
+- A Mac app with the hardened runtime or the App Sandbox needs the entitlement
+  `com.apple.security.device.audio-input`.
+
 ## Settings
 
 `RecorderSettings.FromQuality(RecorderQuality.High)` fills in the size, frame rate and bitrates. Pass a

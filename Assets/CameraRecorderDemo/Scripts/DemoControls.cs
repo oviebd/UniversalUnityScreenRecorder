@@ -29,11 +29,19 @@ namespace SunShine.CameraRecorder.Demo
         // Cancels a recording that is still running.
         void OnDestroy() => _recorder?.Dispose();
 
-        public void StartRecording()
+        public async void StartRecording()
         {
+            _info.ClearResult();
             try
             {
                 RecorderSettings settings = _settings.Read();
+                if (settings.RecordMicrophone)
+                {
+                    _start.interactable = false;
+                    await CameraRecorder.RequestMicrophonePermissionAsync(); // Start explains a refusal
+                    if (this == null) return; // another scene was loaded meanwhile
+                    _start.interactable = true;
+                }
                 _recorder?.Dispose();
                 _recorder = new CameraRecorder(settings);
                 _recorder.StateChanged += ShowState;

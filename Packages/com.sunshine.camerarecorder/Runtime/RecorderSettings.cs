@@ -19,10 +19,23 @@ namespace SunShine.CameraRecorder
         public int VideoBitrate = 8_000_000;
 
         /// <summary>
-        /// Records what the scene's active AudioListener hears, as stereo AAC. The microphone and
-        /// audio plugins that bypass Unity's mixer are not included.
+        /// Records what the scene's active AudioListener hears, as stereo AAC. Audio plugins that
+        /// bypass Unity's mixer are not included.
         /// </summary>
         public bool RecordAudio = false;
+
+        /// <summary>
+        /// Records the system's default microphone. With RecordAudio, both are mixed into one track.
+        /// Works where CameraRecorder.Capabilities has Microphone, and needs the user's permission:
+        /// await CameraRecorder.RequestMicrophonePermissionAsync before Start.
+        /// </summary>
+        public bool RecordMicrophone = false;
+
+        /// <summary>Volume of the game's sound in the file, from 0 to 2. The player hears no change.</summary>
+        public float GameVolume = 1;
+
+        /// <summary>Volume of the microphone in the file, from 0 to 2.</summary>
+        public float MicrophoneVolume = 1;
 
         /// <summary>Audio bitrate in bits per second.</summary>
         public int AudioBitrate = 128_000;

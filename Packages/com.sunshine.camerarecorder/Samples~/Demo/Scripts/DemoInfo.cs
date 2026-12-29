@@ -13,11 +13,9 @@ namespace SunShine.CameraRecorder.Demo
 
         CameraRecorder _recorder;
 
-        public void Watch(CameraRecorder recorder)
-        {
-            _recorder = recorder;
-            _result.text = "";
-        }
+        public void Watch(CameraRecorder recorder) => _recorder = recorder;
+
+        public void ClearResult() => _result.text = "";
 
         public void ShowFile(string path)
         {

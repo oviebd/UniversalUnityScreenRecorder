@@ -1,4 +1,5 @@
 // Run with Native/Shared/Tests/run.sh. Needs no Unity and no audio device.
+#include "../SSCRAudioMixer.h"
 #include "../SSCRAudioRing.h"
 #include "../SSCRAudioTimeline.h"
 
@@ -251,6 +252,95 @@ static void Ring() {
     Check(std::fabs(stereo[0] - (0.1 + 0.15 * 0.70710678)) < 1e-5, "5.1 to stereo", stereo[0]);
 }
 
+/// Strength of one frequency, 1 for a sine with amplitude 1. Averages windows of 50 ms, because the
+/// phase moves slowly while the timeline follows the device's clock.
+static double Level(const std::vector<float> &all, double hz, double from, double to) {
+    const int64_t window = kRate / 20;
+    double sum = 0;
+    int count = 0;
+    for (int64_t a = (int64_t)(from * kRate); a + window <= (int64_t)(to * kRate); a += window, count++) {
+        double re = 0, im = 0;
+        for (int64_t i = a; i < a + window; i++) {
+            re += all[i * 2] * cos(2 * kPi * hz * i / kRate);
+            im += all[i * 2] * sin(2 * kPi * hz * i / kRate);
+        }
+        sum += 2 * std::hypot(re, im) / window;
+    }
+    return sum / count;
+}
+
+/// Game at 48000 Hz and a microphone at 44100 Hz with another clock, and a pause from 4 to 6 s.
+static void Mix(float gameVolume, float micVolume, bool micBreaks) {
+    printf("-- game x %g and microphone x %g%s\n", gameVolume, micVolume, micBreaks ? ", microphone gone after 3 s" : "");
+    SSCRAudioMixer mixer(kRate);
+    auto gameRing = std::make_shared<SSCRAudioRing>(kRate * 3), micRing = std::make_shared<SSCRAudioRing>(kRate * 3);
+    mixer.AddSource(gameRing, gameVolume);
+    mixer.AddSource(micRing, micVolume);
+    mixer.SetClock(kStart, 0, true);
+    mixer.SetClock(kStart + 4000000000, 4000000000, false);
+    mixer.SetClock(kStart + 6000000000, 4000000000, true);
+    mixer.SetClock(kStart + 10000000000, 8000000000, false);
+
+    Device game, mic;
+    mic.rate = 44100;
+    mic.hz = 1000;
+    mic.ppm = 120;
+    mic.shiftNs = 400e6;  // opening it takes a moment
+    std::vector<float> block, all;
+    auto drain = [&] {
+        int64_t n = mixer.ReadyFrames();
+        const float *mixed = mixer.Take(n);
+        all.insert(all.end(), mixed, mixed + n * 2);
+    };
+    for (int64_t now = kStart; now < kStart + 10200000000; now += 50000000) {
+        while (game.TrueStart() + game.jitterNs < now) {
+            int64_t arrival = game.Next(block);
+            gameRing->Write(block.data(), kBlock, 2, game.rate, arrival);
+        }
+        while (mic.TrueStart() + mic.jitterNs < now && !(micBreaks && mic.position > 3 * mic.rate)) {
+            int64_t arrival = mic.Next(block);
+            micRing->Write(block.data(), kBlock, 2, mic.rate, arrival);
+        }
+        mixer.Collect(now - 50000000);
+        mixer.FillStalls(now, 250000000);
+        drain();
+    }
+    mixer.Finish(8000000000);
+    drain();
+    Check(all.size() / 2 == 8 * kRate, "length without the pause", all.size() / 2.0 / kRate);
+    Check(std::fabs(Level(all, 440, 1, 3) - 0.5 * gameVolume) < 0.01, "level of the game", Level(all, 440, 1, 3));
+    Check(std::fabs(Level(all, 1000, 1, 3) - 0.5 * micVolume) < 0.02, "level of the microphone", Level(all, 1000, 1, 3));
+    Check(std::fabs(Level(all, 440, 5, 7) - 0.5 * gameVolume) < 0.01, "level of the game after the pause", Level(all, 440, 5, 7));
+    Check(std::fabs(Level(all, 1000, 5, 7) - (micBreaks ? 0 : 0.5 * micVolume)) < 0.02, "level of the microphone after the pause", Level(all, 1000, 5, 7));
+    Check(Level(all, 1000, 0, 0.3) < 0.01, "no microphone before it opens", Level(all, 1000, 0, 0.3));
+    Check(mixer.LostFrames() == 0, "nothing lost", mixer.LostFrames());
+}
+
+static void OneSource() {
+    printf("-- one source at volume 1 is not changed\n");
+    SSCRAudioMixer mixer(kRate);
+    auto ring = std::make_shared<SSCRAudioRing>(kRate);
+    mixer.AddSource(ring, 1);
+    mixer.SetClock(kStart, 0, true);
+    std::vector<float> block(kBlock * 2, 0.97f);
+    for (int i = 0; i < 20; i++) ring->Write(block.data(), kBlock, 2, kRate, kStart + i * (int64_t)kBlock * 1000000000 / kRate);
+    mixer.Collect(INT64_MAX);
+    int64_t frames = mixer.ReadyFrames();
+    const float *out = mixer.Take(frames);
+    Check(frames > 15 * kBlock && std::fabs(out[10 * kBlock] - 0.97f) < 1e-6, "a loud sample stays the same", out[10 * kBlock]);
+
+    float last = -2, worst = 0;
+    bool rises = true;
+    for (float x = -4; x <= 4; x += 0.001f) {
+        float y = SSCRAudioMixer::Limit(x);
+        rises &= y >= last;
+        last = y;
+        worst = std::max(worst, std::fabs(y));
+    }
+    Check(rises && worst <= 1, "the limiter never passes 1", worst);
+    Check(SSCRAudioMixer::Limit(0.5f) == 0.5f, "the limiter leaves normal levels alone", SSCRAudioMixer::Limit(0.5f));
+}
+
 int main() {
     Drift(0);
     Drift(150);
@@ -264,6 +354,10 @@ int main() {
     RateChange();
     NoAudio();
     Ring();
+    Mix(0.6f, 0.7f, false);
+    Mix(0.8f, 0.7f, true);
+    Mix(0, 1, false);
+    OneSource();
     printf("%d failures\n", g_failures);
     return g_failures != 0;
 }

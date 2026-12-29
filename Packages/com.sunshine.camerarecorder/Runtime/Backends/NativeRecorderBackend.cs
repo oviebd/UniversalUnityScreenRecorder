@@ -24,7 +24,11 @@ namespace SunShine.CameraRecorder
         /// <summary>Called after the native recording was released.</summary>
         partial void OnReleased();
 
-        public BackendCapabilities Capabilities => (BackendCapabilities)NativeApi.SSCR_GetCapabilities();
+        public RecorderCapabilities Capabilities => (RecorderCapabilities)NativeApi.SSCR_GetCapabilities();
+
+        public BackendPermission MicrophonePermission => (BackendPermission)NativeApi.SSCR_GetMicrophonePermission();
+
+        public void RequestMicrophonePermission() => NativeApi.SSCR_RequestMicrophonePermission();
 
         public void Start(in BackendConfig config, RenderTexture source)
         {

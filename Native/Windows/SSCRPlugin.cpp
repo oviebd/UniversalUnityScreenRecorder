@@ -78,6 +78,10 @@ SSCR_EXPORT int SSCR_GetApiVersion() { return SSCR_API_VERSION; }
 /// HEVC, the microphone and the gallery are not implemented here yet.
 SSCR_EXPORT int SSCR_GetCapabilities() { return 0; }
 
+// The microphone is not implemented here yet.
+SSCR_EXPORT int SSCR_GetMicrophonePermission() { return SSCRPermissionDenied; }
+SSCR_EXPORT void SSCR_RequestMicrophonePermission() {}
+
 SSCR_EXPORT int SSCR_NeedsCollect() { return 0; }
 
 SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *texture, int *errorCode) {

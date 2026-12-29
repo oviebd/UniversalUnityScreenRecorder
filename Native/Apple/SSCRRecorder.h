@@ -31,8 +31,8 @@ class SSCRAudioRing;
 /// Render thread. Adds the texture copy to Unity's command buffer, which must not be committed yet.
 - (void)encodeFrameAt:(int64_t)timestampNs commandBuffer:(id<MTLCommandBuffer>)commandBuffer;
 
-/// Where the audio thread puts sound. Null when audio is not recorded.
-- (std::shared_ptr<SSCRAudioRing>)audioRing;
+/// Where the audio thread puts the game's sound. Null when it is not recorded.
+- (std::shared_ptr<SSCRAudioRing>)gameRing;
 
 /// From now on, recorded time starts at this value and runs or stands still.
 - (void)setClock:(int64_t)elapsedNs running:(BOOL)running;
