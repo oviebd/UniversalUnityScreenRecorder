@@ -108,7 +108,7 @@ namespace SunShine.CameraRecorder
             {
                 State = (BackendState)native.State,
                 ErrorCode = (RecorderErrorCode)native.ErrorCode,
-                VideoCodec = (VideoCodec)native.VideoCodec,
+                VideoCodec = (RecorderCodec)native.VideoCodec,
                 FramesWritten = native.FramesWritten,
                 FramesDropped = native.FramesDropped,
                 AudioFramesWritten = native.AudioFramesWritten,

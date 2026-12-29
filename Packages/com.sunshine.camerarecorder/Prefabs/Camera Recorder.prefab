@@ -53,6 +53,7 @@ MonoBehaviour:
     Height: 1080
     FrameRate: 30
     VideoBitrate: 8000000
+    Codec: 0
     RecordAudio: 1
     RecordMicrophone: 0
     GameVolume: 1

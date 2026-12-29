@@ -57,6 +57,13 @@ namespace SunShine.CameraRecorder.TestApp
 
         async Task RunAll()
         {
+            if (HasFlag("-sscr-codec"))
+            {
+                Field("Folder", s_folder);
+                Field("Time limit, s (0 = none)", "3");
+                await RecordCodecs();
+                return;
+            }
             _width = Screen.width;
             Field("Folder", s_folder);
             Field("File name", "Clip");
@@ -90,6 +97,8 @@ namespace SunShine.CameraRecorder.TestApp
             }
             await Finished("custom, two pauses, ended by the limit");
 
+            await RecordCodecs();
+
             Field("Time limit, s (0 = none)", "0");
             Field("File name", "");
             Get<Toggle>("Record game sound").isOn = false;
@@ -108,6 +117,46 @@ namespace SunShine.CameraRecorder.TestApp
             Check(Result().StartsWith("Error: Width"), "an empty width is explained: " + Result());
             Screenshot("error");
             await Task.Delay(500);
+        }
+
+        /// <summary>Both codecs at High, HEVC with a pause, and both with few bits.</summary>
+        async Task RecordCodecs()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                Get<Dropdown>("Quality").value = 2;
+                Get<Dropdown>("Codec").value = i > 0 ? 1 : 0;
+                Field("Full width", "1920");
+                Field("Full height", "1080");
+                Field("File name", i == 0 ? "CodecH264" : i == 1 ? "CodecHevc" : "CodecHevcPaused");
+                Click("Start");
+                await Task.Delay(1500);
+                if (i == 1) Screenshot("hevc");
+                if (i == 2)
+                {
+                    Click("Pause");
+                    await Task.Delay(700);
+                    Click("Resume");
+                }
+                string expected = i > 0 && !HasFlag("-sscr-no-hevc") ? "Codec: Hevc" : "Codec: H264";
+                Check(Progress().Contains(expected), expected);
+                await Finished($"codec {i}");
+            }
+
+            // Few enough bits that both codecs use all they may, to compare the size of the files.
+            Get<Dropdown>("Quality").value = 4;
+            Field("Video Mbit/s", "0.8");
+            Field("Time limit, s (0 = none)", "10");
+            for (int i = 0; i < 2; i++)
+            {
+                Get<Dropdown>("Codec").value = i;
+                Field("File name", i == 0 ? "SmallH264" : "SmallHevc");
+                Click("Start");
+                await Task.Delay(9000);
+                await Finished($"small, codec {i}");
+            }
+            Get<Dropdown>("Codec").value = 0;
+            Field("Time limit, s (0 = none)", "3");
         }
 
         /// <summary>The four combinations of game and microphone, and the volumes. Needs the microphone permission.</summary>

@@ -46,7 +46,7 @@ namespace SunShine.CameraRecorder.Tests
 
         [TestCase("SSCRState", "SSCRState", typeof(BackendState))]
         [TestCase("SSCRErrorCode", "SSCRError", typeof(RecorderErrorCode))]
-        [TestCase("SSCRCodec", "SSCRCodec", typeof(VideoCodec))]
+        [TestCase("SSCRCodec", "SSCRCodec", typeof(RecorderCodec))]
         [TestCase("SSCRCapability", "SSCRCapability", typeof(RecorderCapabilities))]
         [TestCase("SSCRPermission", "SSCRPermission", typeof(BackendPermission))]
         public void EnumsMatchHeader(string name, string prefix, Type type)

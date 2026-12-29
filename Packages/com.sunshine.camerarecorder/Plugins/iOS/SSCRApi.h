@@ -38,7 +38,7 @@ enum SSCRErrorCode : int32_t {
     SSCRErrorMicrophonePermissionDenied = 14,
 };
 
-/// Same values as VideoCodec in IRecorderBackend.cs.
+/// Same values as RecorderCodec.cs.
 enum SSCRCodec : int32_t {
     SSCRCodecH264 = 0,
     SSCRCodecHevc = 1,
@@ -72,7 +72,7 @@ struct SSCRConfig {
     int32_t width;
     int32_t height;
     int32_t frameRate;
-    int32_t videoBitrate;
+    int32_t videoBitrate;      // of H.264; HEVC uses SSCRHevcBitrate of it
     int32_t videoCodec;        // SSCRCodec
     int32_t recordAudio;       // the game's sound
     int32_t recordMicrophone;
@@ -149,6 +149,10 @@ SSCR_EXPORT int SSCR_GetErrorMessage(int session, char *buffer, int capacity);
 
 /// The function to pass to CommandBuffer.IssuePluginEvent, with a slot as the event.
 SSCR_EXPORT SSCRRenderEvent SSCR_GetRenderEventFunc();
+
+/// HEVC needs about three quarters of the bitrate for the same quality. Measured with the hardware
+/// encoders of an Apple chip; the 50% that is often named was clearly worse there.
+inline int32_t SSCRHevcBitrate(int32_t h264Bitrate) { return (int32_t)((int64_t)h264Bitrate * 3 / 4); }
 
 /// The checks that every SSCR_Create does first. A feature that no recorder has yet is refused,
 /// so that it cannot be ignored without anyone noticing.

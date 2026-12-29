@@ -27,13 +27,6 @@ namespace SunShine.CameraRecorder
         Closed
     }
 
-    /// <summary>Same values as SSCRCodec in SSCRApi.h.</summary>
-    internal enum VideoCodec
-    {
-        H264 = 0,
-        Hevc = 1
-    }
-
     /// <summary>Same values as SSCRPermission in SSCRApi.h.</summary>
     internal enum BackendPermission
     {
@@ -49,7 +42,7 @@ namespace SunShine.CameraRecorder
         public BackendState State;
         public RecorderErrorCode ErrorCode;
         /// <summary>The codec that the file really has.</summary>
-        public VideoCodec VideoCodec;
+        public RecorderCodec VideoCodec;
         public long FramesWritten;
         public long FramesDropped;
         public long AudioFramesWritten;
@@ -63,8 +56,9 @@ namespace SunShine.CameraRecorder
         public int Width;
         public int Height;
         public int FrameRate;
+        /// <summary>Of H.264. The backend uses less for HEVC.</summary>
         public int VideoBitrate;
-        public VideoCodec VideoCodec;
+        public RecorderCodec VideoCodec;
         /// <summary>The game's sound.</summary>
         public bool RecordAudio;
         public bool RecordMicrophone;

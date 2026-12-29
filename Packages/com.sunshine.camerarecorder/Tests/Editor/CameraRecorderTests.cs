@@ -35,6 +35,7 @@ namespace SunShine.CameraRecorder.Tests
             public void Start(in BackendConfig config, RenderTexture source)
             {
                 Config = config;
+                Status.VideoCodec = config.VideoCodec;
                 Status.State = BackendState.Recording;
             }
 
@@ -162,6 +163,45 @@ namespace SunShine.CameraRecorder.Tests
             Task<bool> task = CameraRecorder.RequestMicrophonePermissionAsync(backend);
             Assert.IsTrue(task.IsCompleted);
             Assert.AreEqual(allowed, task.Result);
+        }
+
+        static RecorderSettings WithHevc() => new RecorderSettings { Width = 64, Height = 64, Codec = RecorderCodec.Hevc };
+
+        [Test]
+        public void HevcReachesTheBackend()
+        {
+            _capabilities = RecorderCapabilities.Hevc;
+            CameraRecorder recorder = Create(WithHevc());
+            recorder.Start(_source);
+            recorder.Poll();
+            Assert.AreEqual(RecorderCodec.Hevc, _backend.Config.VideoCodec);
+            Assert.AreEqual(RecorderCodec.Hevc, recorder.ActualCodec);
+        }
+
+        [Test]
+        public void HevcBecomesH264WhereItDoesNotWork()
+        {
+            CameraRecorder recorder = Create(WithHevc());
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("H.264 instead"));
+            recorder.Start(_source);
+            recorder.Poll();
+            Assert.AreEqual(RecorderCodec.H264, _backend.Config.VideoCodec);
+            Assert.AreEqual(RecorderCodec.H264, recorder.ActualCodec);
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [Test]
+        public void EncoderMayStillRefuseHevc()
+        {
+            _capabilities = RecorderCapabilities.Hevc;
+            CameraRecorder recorder = Create(WithHevc());
+            recorder.Start(_source);
+            _backend.Status.VideoCodec = RecorderCodec.H264;
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("H.264 instead"));
+            recorder.Poll();
+            recorder.Poll();
+            Assert.AreEqual(RecorderCodec.H264, recorder.ActualCodec);
+            LogAssert.NoUnexpectedReceived(); // one warning only
         }
 
         [Test]

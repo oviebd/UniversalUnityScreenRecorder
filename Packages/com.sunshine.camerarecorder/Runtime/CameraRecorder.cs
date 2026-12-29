@@ -106,6 +106,12 @@ namespace SunShine.CameraRecorder
         /// </summary>
         public event Action<RecorderException> Failed;
 
+        /// <summary>
+        /// The codec of the current or last file. It can differ from RecorderSettings.Codec, and is
+        /// final when the first frame was captured.
+        /// </summary>
+        public RecorderCodec ActualCodec { get; private set; }
+
         /// <summary>Frames written to the current or last file.</summary>
         public long CapturedFrames => _framesWritten;
 
@@ -228,6 +234,12 @@ namespace SunShine.CameraRecorder
                 _recordsCamera = camera != null;
                 _backend = _createBackend();
                 if (config.RecordMicrophone) RequireMicrophone(_backend);
+                ActualCodec = config.VideoCodec;
+                if (config.VideoCodec == RecorderCodec.Hevc && (_backend.Capabilities & RecorderCapabilities.Hevc) == 0)
+                {
+                    FallBackToH264();
+                    config.VideoCodec = ActualCodec;
+                }
                 CreateTextures(config.Width, config.Height);
                 _commands = new CommandBuffer { name = "SSCR Encode" };
                 _backend.Start(config, _encodeTexture);
@@ -287,6 +299,7 @@ namespace SunShine.CameraRecorder
                 Height = EvenSize(_settings.Height, nameof(_settings.Height)),
                 FrameRate = _settings.FrameRate,
                 VideoBitrate = _settings.VideoBitrate,
+                VideoCodec = _settings.Codec,
                 RecordAudio = _settings.RecordAudio,
                 RecordMicrophone = _settings.RecordMicrophone,
                 AudioBitrate = _settings.AudioBitrate,
@@ -295,6 +308,12 @@ namespace SunShine.CameraRecorder
                 MicrophoneVolume = _settings.MicrophoneVolume,
                 OutputPath = OutputPath.Reserve(_settings)
             };
+        }
+
+        void FallBackToH264()
+        {
+            ActualCodec = RecorderCodec.H264;
+            Debug.LogWarning("[CameraRecorder] This device cannot record HEVC with these settings. Recording H.264 instead.");
         }
 
         static void RequireVolume(float value, string name)
@@ -451,6 +470,7 @@ namespace SunShine.CameraRecorder
                 AudioFramesWritten = status.AudioFramesWritten;
                 AudioFramesLost = status.AudioFramesLost;
                 AudioFramesSilent = status.AudioFramesSilent;
+                if (status.VideoCodec != ActualCodec) FallBackToH264(); // the encoder refused the settings
                 if (IsActive) FollowAudioListener();
 
                 switch (status.State)

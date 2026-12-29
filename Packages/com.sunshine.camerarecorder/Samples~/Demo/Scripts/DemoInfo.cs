@@ -39,7 +39,7 @@ namespace SunShine.CameraRecorder.Demo
                 ? "State: Idle"
                 : $"State: {_recorder.State}\n" +
                   $"Time: {_recorder.ElapsedSeconds:0.0} s\n" +
-                  $"Frames: {_recorder.CapturedFrames}, dropped: {_recorder.DroppedFrames}";
+                  $"Codec: {_recorder.ActualCodec}, frames: {_recorder.CapturedFrames}, dropped: {_recorder.DroppedFrames}";
         }
     }
 }

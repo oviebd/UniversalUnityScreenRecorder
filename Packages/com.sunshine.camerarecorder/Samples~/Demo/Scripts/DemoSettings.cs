@@ -12,6 +12,7 @@ namespace SunShine.CameraRecorder.Demo
 
         [SerializeField] CanvasGroup _group;
         [SerializeField] Dropdown _quality;
+        [SerializeField] Dropdown _codec;
         [SerializeField] InputField _width;
         [SerializeField] InputField _height;
         [SerializeField] InputField _frameRate;
@@ -41,6 +42,7 @@ namespace SunShine.CameraRecorder.Demo
         public RecorderSettings Read()
         {
             RecorderSettings settings = ReadQuality();
+            settings.Codec = (RecorderCodec)_codec.value; // H264 is used where HEVC does not work
             settings.RecordAudio = _recordAudio.isOn;
             settings.GameVolume = _gameVolume.value;
             settings.RecordMicrophone = _recordMicrophone.isOn;

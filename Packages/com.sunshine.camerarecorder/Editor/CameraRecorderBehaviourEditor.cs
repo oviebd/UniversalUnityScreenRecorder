@@ -58,14 +58,16 @@ namespace SunShine.CameraRecorder.Editor
             if (!preset || mixed)
             {
                 Field("Settings.FrameRate", "Frames per Second", "The game must run at least this fast.");
-                Field("Settings.VideoBitrate", "Video Bitrate", "Bits per second.");
+                Field("Settings.VideoBitrate", "Video Bitrate", "Bits per second with H.264. HEVC uses 75% of it.");
             }
             else if (targets.Length == 1)
             {
                 RecorderSettings result = ((CameraRecorderBehaviour)target).EffectiveSettings();
                 EditorGUILayout.LabelField(" ", $"{result.Width} x {result.Height}, {result.FrameRate} fps, " +
-                                                $"{result.VideoBitrate / 1e6:0.0} Mbit/s", EditorStyles.miniLabel);
+                                                $"{result.VideoBitrate * (result.Codec == RecorderCodec.Hevc ? 0.75 : 1) / 1e6:0.0} Mbit/s", EditorStyles.miniLabel);
             }
+            Field("Settings.Codec", "Codec", "HEVC makes smaller files, but not every device can play them. " +
+                                             "Where it cannot be recorded, the video becomes H.264.");
             Field("Settings.MaxDurationSeconds", "Time Limit", "Seconds, without pauses. 0 means no limit.");
         }
 

@@ -15,8 +15,17 @@ namespace SunShine.CameraRecorder
         /// <summary>Highest number of frames captured per second.</summary>
         public int FrameRate = 30;
 
-        /// <summary>Average video bitrate in bits per second.</summary>
+        /// <summary>
+        /// Average video bitrate of H.264 in bits per second. Hevc uses 75% of it, for a smaller file
+        /// of about the same quality.
+        /// </summary>
         public int VideoBitrate = 8_000_000;
+
+        /// <summary>
+        /// Hevc makes smaller files. Where it does not work, the video becomes H264 and a warning is
+        /// logged. CameraRecorder.ActualCodec tells which one was used.
+        /// </summary>
+        public RecorderCodec Codec = RecorderCodec.H264;
 
         /// <summary>
         /// Records what the scene's active AudioListener hears, as stereo AAC. Audio plugins that

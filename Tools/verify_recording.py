@@ -2,6 +2,7 @@
 """Checks a recording of the test scene. Needs ffmpeg and ffprobe.
 
 usage: verify_recording.py VIDEO [--real SECONDS] [--fps 30] [--size 1920x1080] [--frame-at SECONDS] [--png OUT.png]
+                           [--codec h264|hevc]
 Exits with 1 if any check fails.
 """
 import argparse
@@ -42,11 +43,12 @@ def main():
     parser.add_argument("--frame-at", type=float, default=1)
     parser.add_argument("--png")
     parser.add_argument("--size", default="1920x1080")
+    parser.add_argument("--codec", default="h264")
     args = parser.parse_args()
 
     info = json.loads(run("ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
                           "-show_entries",
-                          "stream=codec_name,profile,width,height,avg_frame_rate,nb_read_frames,duration,"
+                          "stream=codec_name,codec_tag_string,profile,width,height,avg_frame_rate,nb_read_frames,duration,"
                           "bit_rate,color_space,color_transfer,color_primaries,color_range"
                           ":frame=pts_time,duration_time",
                           "-of", "json", args.video))
@@ -54,7 +56,9 @@ def main():
     times = [float(f["pts_time"]) for f in info["frames"]]
     print(json.dumps({k: v for k, v in stream.items() if not isinstance(v, (dict, list))}))
 
-    check(stream["codec_name"] == "h264", f"codec {stream['codec_name']}")
+    check(stream["codec_name"] == args.codec, f"codec {stream['codec_name']}")
+    # Apple's players show HEVC only with this tag.
+    if args.codec == "hevc": check(stream["codec_tag_string"] == "hvc1", f"tag {stream['codec_tag_string']}")
     check(f"{stream['width']}x{stream['height']}" == args.size, f"size {stream['width']}x{stream['height']}")
     numerator, denominator = map(int, stream["avg_frame_rate"].split("/"))
     average = numerator / denominator

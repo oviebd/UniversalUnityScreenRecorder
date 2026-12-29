@@ -23,7 +23,7 @@ binary="$(mktemp)"
 xcrun -sdk macosx clang++ -bundle -std=c++17 -fobjc-arc -O2 -Wall -Wextra -Werror \
   -fvisibility=hidden -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 \
   -isystem "$headers" -I "$shared" "$here/SSCRMicrophone.mm" "$here/SSCRRecorder.mm" "$here/SSCRPlugin.mm" \
-  -framework Foundation -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework CoreVideo -framework Metal \
+  -framework Foundation -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework Metal \
   -o "$binary"
 mv -f "$binary" "$bundle/Contents/MacOS/SSCameraRecorder"
 

@@ -63,6 +63,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
     SSCRState _state;
     SSCRErrorCode _errorCode;
     NSString *_errorMessage;
+    SSCRCodec _codec;
     int64_t _written;
     int64_t _dropped;
     int _inFlight;
@@ -112,6 +113,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
         _source = texture;
         _state = SSCRStateStarting;
         _errorMessage = @"";
+        _codec = (SSCRCodec)config.videoCodec;
         _lastTimestampNs = -1;
         _endNs = -1;
         _queue = dispatch_queue_create("com.sunshine.camerarecorder.writer",
@@ -167,6 +169,29 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
     });
 }
 
+- (NSDictionary *)videoSettingsFor:(SSCRCodec)codec {
+    BOOL hevc = codec == SSCRCodecHevc;
+    NSMutableDictionary *compression = [@{
+        AVVideoAverageBitRateKey : @(hevc ? SSCRHevcBitrate(_config.videoBitrate) : _config.videoBitrate),
+        AVVideoExpectedSourceFrameRateKey : @(_config.frameRate),
+        AVVideoMaxKeyFrameIntervalKey : @(_config.frameRate * 2),
+        AVVideoAllowFrameReorderingKey : @NO,
+    } mutableCopy];
+    // HEVC uses its Main profile by itself for 8-bit pictures.
+    if (!hevc) compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel;
+    return @{
+        AVVideoCodecKey : hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
+        AVVideoWidthKey : @(_config.width),
+        AVVideoHeightKey : @(_config.height),
+        AVVideoColorPropertiesKey : @{
+            AVVideoColorPrimariesKey : AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey : AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey : AVVideoYCbCrMatrix_ITU_R_709_2,
+        },
+        AVVideoCompressionPropertiesKey : compression,
+    };
+}
+
 /// Returns nil on success, otherwise a description of the problem.
 - (NSString *)openWriter {
     CVReturn cacheResult = CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, _source.device, nil, &_textureCache);
@@ -177,24 +202,17 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
     _writer = [[AVAssetWriter alloc] initWithURL:[NSURL fileURLWithPath:_path] fileType:AVFileTypeMPEG4 error:&error];
     if (!_writer) return [self describe:error];
 
-    NSDictionary *settings = @{
-        AVVideoCodecKey : AVVideoCodecTypeH264,
-        AVVideoWidthKey : @(_config.width),
-        AVVideoHeightKey : @(_config.height),
-        AVVideoColorPropertiesKey : @{
-            AVVideoColorPrimariesKey : AVVideoColorPrimaries_ITU_R_709_2,
-            AVVideoTransferFunctionKey : AVVideoTransferFunction_ITU_R_709_2,
-            AVVideoYCbCrMatrixKey : AVVideoYCbCrMatrix_ITU_R_709_2,
-        },
-        AVVideoCompressionPropertiesKey : @{
-            AVVideoAverageBitRateKey : @(_config.videoBitrate),
-            AVVideoExpectedSourceFrameRateKey : @(_config.frameRate),
-            AVVideoMaxKeyFrameIntervalKey : @(_config.frameRate * 2),
-            AVVideoProfileLevelKey : AVVideoProfileLevelH264HighAutoLevel,
-            AVVideoAllowFrameReorderingKey : @NO,
-        },
-    };
-    if (![_writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo])
+    SSCRCodec codec = (SSCRCodec)_config.videoCodec;
+    NSDictionary *settings = [self videoSettingsFor:codec];
+    BOOL accepted = [_writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo];
+    if (!accepted && codec == SSCRCodecHevc) {
+        codec = SSCRCodecH264;
+        settings = [self videoSettingsFor:codec];
+        accepted = [_writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo];
+        std::lock_guard<std::mutex> lock(_mutex);
+        _codec = codec;
+    }
+    if (!accepted)
         return [NSString stringWithFormat:@"The H.264 encoder does not accept %dx%d at %d fps and %d bit/s.",
                                           _config.width, _config.height, _config.frameRate, _config.videoBitrate];
 
@@ -675,7 +693,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
 
 - (SSCRStatus)status {
     std::lock_guard<std::mutex> lock(_mutex);
-    return (SSCRStatus){_state, _errorCode, SSCRCodecH264, _written, _dropped, _audioWritten, _audioLost, _audioSilent};
+    return (SSCRStatus){_state, _errorCode, _codec, _written, _dropped, _audioWritten, _audioLost, _audioSilent};
 }
 
 - (NSString *)errorMessage {

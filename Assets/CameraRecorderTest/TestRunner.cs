@@ -14,7 +14,7 @@ namespace SunShine.CameraRecorder.TestApp
     /// -sscr-audio records sound, -sscr-tone plays a steady tone instead of beeps,
     /// -sscr-pause AT,LENGTH pauses once, -sscr-scenario NAME changes the audio setup (see Scenario).
     /// -sscr-idle makes the cycles wait instead of recording, to compare the memory.
-    /// -sscr-size WIDTH,HEIGHT changes the video size.
+    /// -sscr-size WIDTH,HEIGHT changes the video size, -sscr-hevc the codec.
     /// On Android the same options go into one intent extra: adb shell am start ... -e sscr "OPTIONS".
     /// Each prints its results, then quits with code 0 or 1. Without them, buttons are shown.
     /// </summary>
@@ -83,6 +83,7 @@ namespace SunShine.CameraRecorder.TestApp
         public RecorderSettings Settings(string path)
         {
             var settings = new RecorderSettings { OutputPath = path, RecordAudio = _audio };
+            if (HasFlag("-sscr-hevc")) settings.Codec = RecorderCodec.Hevc;
             string[] size = Option("-sscr-size")?.Split(',');
             if (size == null) return settings;
             settings.Width = int.Parse(size[0]);

@@ -176,6 +176,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             Transform parent = content.transform;
             Dropdown quality = CreateDropdown(parent, "Quality", "Low", "Medium", "High", "VeryHigh", "Custom");
             quality.SetValueWithoutNotify((int)RecorderQuality.High);
+            Dropdown codec = CreateDropdown(parent, "Codec", "H.264", "HEVC (H.265)");
             InputField width = CreateField(parent, "Full width", "1920", InputField.ContentType.IntegerNumber);
             InputField height = CreateField(parent, "Full height", "1080", InputField.ContentType.IntegerNumber);
             Text result = CreateText(CreateRow(parent, "Video size"), "Value", "", TextAnchor.MiddleLeft);
@@ -198,7 +199,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             UnityEventTools.AddVoidPersistentListener(quality.onValueChanged, settings.ShowPreset);
             UnityEventTools.AddVoidPersistentListener(width.onValueChanged, settings.ShowPreset);
             UnityEventTools.AddVoidPersistentListener(height.onValueChanged, settings.ShowPreset);
-            Set(settings, ("_group", group), ("_quality", quality), ("_width", width), ("_height", height),
+            Set(settings, ("_group", group), ("_quality", quality), ("_codec", codec), ("_width", width), ("_height", height),
                 ("_result", result), ("_frameRate", rate), ("_videoBitrate", video), ("_audioBitrate", audio),
                 ("_recordAudio", sound), ("_gameVolume", gameVolume), ("_recordMicrophone", microphone),
                 ("_microphoneVolume", microphoneVolume), ("_microphoneHint", hint),

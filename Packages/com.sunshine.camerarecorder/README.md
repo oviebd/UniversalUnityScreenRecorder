@@ -1,6 +1,7 @@
 # Camera Recorder
 
-Records a Camera or RenderTexture, with the game's sound, to an H.264 and AAC MP4 at runtime.
+Records a Camera or RenderTexture, with the game's sound, to an MP4 with H.264 or HEVC video
+and AAC sound at runtime.
 
 | Platform | Needs | Status |
 | --- | --- | --- |
@@ -71,6 +72,23 @@ settings.MicrophoneVolume = 1.2f;
 - A Mac app with the hardened runtime or the App Sandbox needs the entitlement
   `com.apple.security.device.audio-input`.
 
+## HEVC
+
+macOS only so far, on Macs that have a hardware encoder for it.
+
+```csharp
+settings.Codec = RecorderCodec.Hevc;     // H264 is the default
+// ...
+Debug.Log(recorder.ActualCodec);         // what the file really has
+```
+
+- Where HEVC does not work, the video becomes H.264 and a warning is logged. The recording never fails
+  because of it. `CameraRecorder.Capabilities` tells it in advance.
+- `VideoBitrate` always means H.264. HEVC gets 75% of it, which looked about the same in our tests.
+- Detailed pictures with much movement gain the most. Simple pictures do not reach the bitrate, and their
+  files stay about the same size or become slightly larger.
+- Keep H.264 for videos that players share: some browsers, older devices and Windows PCs cannot play HEVC.
+
 ## Settings
 
 `RecorderSettings.FromQuality(RecorderQuality.High)` fills in the size, frame rate and bitrates. Pass a
@@ -83,7 +101,7 @@ width and height for another full size than 1920x1080.
 | High | 100% | 30 | 10.5 Mbit/s | 192 kbit/s |
 | VeryHigh | 100% | 60 | 16.8 Mbit/s | 256 kbit/s, on Windows 192 |
 
-The bitrate is a target. A simple picture makes a smaller file. The game must run at least as fast as
+The video bitrate is a target and is for H.264. A simple picture makes a smaller file. The game must run at least as fast as
 the recording: set `Application.targetFrameRate = 60` on phones for VeryHigh.
 
 - `MaxDurationSeconds` stops the recording by itself and finishes the file. Paused time does not count.
