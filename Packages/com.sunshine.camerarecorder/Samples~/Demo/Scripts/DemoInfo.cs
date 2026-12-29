@@ -25,7 +25,9 @@ namespace SunShine.CameraRecorder.Demo
             _result.text = $"File ({megabytes:0.00} MB): {path}";
         }
 
-        public void ShowError(Exception error) => _result.text = $"Error: {error.Message}";
+        public void ShowError(Exception error) => ShowReason(error.Message);
+
+        public void ShowReason(string reason) => _result.text = $"Error: {reason}";
 
         void Start()
         {

@@ -2,6 +2,9 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UI;
 
 namespace SunShine.CameraRecorder.TestApp
@@ -33,7 +36,11 @@ namespace SunShine.CameraRecorder.TestApp
                 Debug.Log($"SSCR_SCREEN: {Screen.width}x{Screen.height} {Screen.fullScreenMode}");
                 Screenshot("idle");
                 if (HasFlag("-sscr-look")) await Task.Delay(500);
-                else await RunAll();
+                else
+                {
+                    if (!HasFlag("-sscr-mouse")) await RunAll();
+                    await RunMouse();
+                }
             }
             catch (Exception e)
             {
@@ -97,6 +104,80 @@ namespace SunShine.CameraRecorder.TestApp
             Check(Result().StartsWith("Error: Width"), "an empty width is explained: " + Result());
             Screenshot("error");
             await Task.Delay(500);
+        }
+
+        /// <summary>Clicks the record button prefab with a virtual mouse, through Unity's whole input path.</summary>
+        async Task RunMouse()
+        {
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            foreach (InputDevice device in InputSystem.devices)
+                if (device is Pointer) InputSystem.DisableDevice(device); // someone may be using the real mouse
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var recorder = FindAnyObjectByType<CameraRecorderBehaviour>();
+            GameObject.Find("Result").GetComponent<Text>().text = "";
+            await Press(mouse, "Record or Stop");
+            Check(recorder.State == RecorderState.Recording, "a click on the button starts");
+            await Task.Delay(1100);
+            Screenshot("button_recording");
+            await Press(mouse, "Pause or Resume");
+            Check(recorder.State == RecorderState.Paused, "a click pauses");
+            double paused = recorder.ElapsedSeconds;
+            await Task.Delay(800);
+            Screenshot("button_paused");
+            Check(recorder.ElapsedSeconds == paused, "the time stands still");
+            await Press(mouse, "Pause or Resume");
+            Check(recorder.State == RecorderState.Recording, "a click resumes");
+            await Task.Delay(1000);
+            await Press(mouse, "Record or Stop");
+            await Finished($"button, {recorder.ElapsedSeconds:0.00} s");
+
+            // Both recorders at once.
+            Field("Folder", s_folder ?? "x");
+            Field("File name", "Both");
+            Get<InputField>("Full width").text = "1920";
+            await Press(mouse, "Start");
+            await Press(mouse, "Record or Stop");
+            await Task.Delay(2000);
+            string second = null;
+            recorder.OnCompleted.AddListener(path => second = path);
+            await Press(mouse, "Stop");
+            await Finished("example controls while the button records");
+            Check(recorder.State == RecorderState.Recording, "the other recording goes on");
+            await Press(mouse, "Record or Stop");
+            for (int i = 0; i < 50 && second == null; i++) await Task.Delay(100);
+            Check(File.Exists(second), $"button at the same time: {second}");
+
+            // A scene without an EventSystem, and a scene change while recording.
+            DestroyImmediate(EventSystem.current.gameObject);
+            CameraRecorderBehaviour copy = Instantiate(recorder);
+            Destroy(recorder.gameObject);
+            await Task.Delay(300);
+            string kept = null;
+            copy.OnCompleted.AddListener(path => kept = path);
+            await Press(mouse, "Record or Stop");
+            Check(copy.State == RecorderState.Recording, "the prefab made its own EventSystem");
+            await Task.Delay(1000);
+            Destroy(copy.gameObject);
+            for (int i = 0; i < 50 && kept == null; i++) await Task.Delay(100);
+            Check(File.Exists(kept), $"destroying the recorder keeps the file: {kept}");
+        }
+
+        static async Task Press(Mouse mouse, string target)
+        {
+            // By type, because the record button has an icon called Stop too.
+            RectTransform rect = null;
+            foreach (Button button in FindObjectsByType<Button>(FindObjectsSortMode.None))
+                if (button.name == target) rect = (RectTransform)button.transform;
+            var state = new MouseState { position = rect.TransformPoint(rect.rect.center) };
+            InputSystem.QueueStateEvent(mouse, state);
+            await Task.Delay(60);
+            var hits = new System.Collections.Generic.List<RaycastResult>();
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = state.position }, hits);
+            Debug.Log($"SSCR_CLICK: {target} at {state.position}, on top: {(hits.Count > 0 ? hits[0].gameObject.name : "nothing")}, frame {Time.frameCount}");
+            InputSystem.QueueStateEvent(mouse, state.WithButton(MouseButton.Left));
+            await Task.Delay(60);
+            InputSystem.QueueStateEvent(mouse, state.WithButton(MouseButton.Left, false));
+            await Task.Delay(60);
         }
 
         async Task Finished(string name)

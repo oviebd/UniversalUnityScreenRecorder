@@ -1,0 +1,109 @@
+using System;
+using UnityEngine;
+using UnityEngine.Events;
+
+namespace SunShine.CameraRecorder
+{
+    /// <summary>
+    /// Records a camera without code: set it up in the Inspector and call its methods from buttons
+    /// or other UnityEvents. Scripts that need more control can use CameraRecorder directly.
+    /// </summary>
+    [AddComponentMenu("Camera Recorder/Camera Recorder")]
+    [DisallowMultipleComponent]
+    public sealed class CameraRecorderBehaviour : MonoBehaviour
+    {
+        [Serializable] public sealed class StateEvent : UnityEvent<RecorderState> { }
+        [Serializable] public sealed class TextEvent : UnityEvent<string> { }
+
+        /// <summary>The camera to record. When empty, the main camera at the start of the recording.</summary>
+        public Camera Camera;
+
+        /// <summary>
+        /// Takes the frame rate and bitrates from Quality. Settings.Width and Settings.Height are then
+        /// the full size of the preset.
+        /// </summary>
+        public bool UsePreset = true;
+
+        public RecorderQuality Quality = RecorderQuality.High;
+
+        /// <summary>Read at the start of each recording.</summary>
+        public RecorderSettings Settings = new RecorderSettings { RecordAudio = true };
+
+        public StateEvent OnStateChanged = new StateEvent();
+
+        /// <summary>The file is finished. Passes its full path.</summary>
+        public TextEvent OnCompleted = new TextEvent();
+
+        /// <summary>The recording did not start or failed, and there is no file. Passes the reason.</summary>
+        public TextEvent OnFailed = new TextEvent();
+
+        CameraRecorder _recorder;
+
+        public RecorderState State => _recorder?.State ?? RecorderState.Idle;
+
+        /// <summary>Recorded time of the current or last file in seconds, without pauses.</summary>
+        public double ElapsedSeconds => _recorder?.ElapsedSeconds ?? 0;
+
+        bool IsActive => State == RecorderState.Recording || State == RecorderState.Paused;
+
+        /// <summary>Does nothing while a recording runs. Problems are logged and passed to OnFailed.</summary>
+        public void StartRecording()
+        {
+            if (IsActive || State == RecorderState.Stopping) return;
+            try
+            {
+                Camera camera = Camera != null ? Camera : Camera.main;
+                if (camera == null)
+                    throw new RecorderException(RecorderErrorCode.InvalidSettings,
+                        "There is no camera to record. Set Camera, or tag a camera as MainCamera.");
+
+                _recorder?.Dispose();
+                _recorder = new CameraRecorder(EffectiveSettings());
+                _recorder.StateChanged += OnStateChanged.Invoke;
+                _recorder.Completed += OnCompleted.Invoke;
+                _recorder.Failed += error => OnFailed.Invoke(error.Message);
+                _recorder.Start(camera);
+            }
+            catch (RecorderException e)
+            {
+                Debug.LogError($"[CameraRecorder] {e.Message}", this);
+                OnFailed.Invoke(e.Message);
+            }
+        }
+
+        /// <summary>Does nothing unless a recording runs.</summary>
+        public void PauseRecording()
+        {
+            if (State == RecorderState.Recording) _recorder.Pause();
+        }
+
+        /// <summary>Does nothing unless the recording is paused.</summary>
+        public void ResumeRecording()
+        {
+            if (State == RecorderState.Paused) _recorder.Resume();
+        }
+
+        /// <summary>Finishes the file. OnCompleted reports it. Does nothing without a recording.</summary>
+        public void StopRecording()
+        {
+            if (IsActive) _recorder.StopAsync();
+        }
+
+        /// <summary>The settings after the preset was applied.</summary>
+        internal RecorderSettings EffectiveSettings()
+        {
+            RecorderSettings settings = Settings.Clone();
+            if (!UsePreset) return settings;
+            RecorderSettings preset = RecorderSettings.FromQuality(Quality, settings.Width, settings.Height);
+            settings.Width = preset.Width;
+            settings.Height = preset.Height;
+            settings.FrameRate = preset.FrameRate;
+            settings.VideoBitrate = preset.VideoBitrate;
+            settings.AudioBitrate = preset.AudioBitrate;
+            return settings;
+        }
+
+        // Keeps the file when another scene is loaded: the recorder finishes it on its own.
+        void OnDestroy() => StopRecording();
+    }
+}

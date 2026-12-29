@@ -1,5 +1,6 @@
 using System;
 using SunShine.CameraRecorder.Demo;
+using SunShine.CameraRecorder.UI;
 using UnityEditor;
 using UnityEditor.Events;
 using UnityEditor.SceneManagement;
@@ -29,7 +30,8 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             Camera camera = CreateWorld();
             CreateCameraCanvas(camera);
-            CreatePanel(camera);
+            DemoInfo info = CreatePanel(camera);
+            CreateRecordButton(camera, info);
             new GameObject("Event System", typeof(EventSystem), typeof(DemoInput));
             EditorSceneManager.SaveScene(scene, Folder + "CameraRecorderDemo.unity");
             AssetDatabase.SaveAssets();
@@ -92,7 +94,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             Stretch(text.rectTransform, new Vector2(24, 24));
         }
 
-        static void CreatePanel(Camera camera)
+        static DemoInfo CreatePanel(Camera camera)
         {
             Canvas canvas = CreateCanvas("Overlay Canvas (not in the video)", RenderMode.ScreenSpaceOverlay);
             var panel = new GameObject("Panel", typeof(Image), typeof(VerticalLayoutGroup));
@@ -131,6 +133,27 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             result.fontSize = 15;
             SetHeight(result, 74);
             Set(info, ("_progress", progress), ("_result", result));
+            return info;
+        }
+
+        /// <summary>The prefab from the package. It records on its own, with the settings in its Inspector.</summary>
+        static void CreateRecordButton(Camera camera, DemoInfo info)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(RecordButtonCreator.Path);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            instance.name = "Record Button Prefab (works without code)";
+            var recorder = instance.GetComponent<CameraRecorderBehaviour>();
+            recorder.Camera = camera;
+            recorder.Settings.FolderName = "CameraRecorder/Button";
+            UnityEventTools.AddPersistentListener(recorder.OnCompleted, info.ShowFile);
+            UnityEventTools.AddPersistentListener(recorder.OnFailed, info.ShowReason);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(recorder);
+
+            // The prefab sits at the bottom of the screen, where this scene has its panel in portrait.
+            var bar = (RectTransform)instance.GetComponentInChildren<RecordButton>().transform;
+            bar.anchorMin = bar.anchorMax = bar.pivot = new Vector2(0, 1);
+            bar.anchoredPosition = new Vector2(24, -80);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(bar);
         }
 
         static void CreateSettings(Transform panel, DemoSettings settings)
@@ -289,7 +312,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             rect.offsetMax = -margin;
         }
 
-        static void Set(Component script, params (string field, Object value)[] values)
+        internal static void Set(Component script, params (string field, Object value)[] values)
         {
             var serialized = new SerializedObject(script);
             foreach ((string field, Object value) in values)

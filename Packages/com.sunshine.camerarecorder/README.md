@@ -17,6 +17,22 @@ Turn off Auto Graphics API for Windows in Player Settings and put Direct3D11 fir
 `Start` throws `NotSupported`. The graphics card encodes the video if it can, otherwise Windows does it on
 the CPU. Windows "N" editions need Microsoft's Media Feature Pack.
 
+## Without code
+
+1. Choose **GameObject > Camera Recorder > Recorder with Button**.
+2. Press Play and click the red button. Click it again to stop.
+3. **Open Recordings Folder** in the Inspector shows the file.
+
+The recorder uses the main camera unless you set another one. The button is on an overlay canvas, so it is
+not in the video. It needs the Unity UI package and adds an EventSystem if the scene has none.
+
+For your own UI choose **Recorder without UI** and connect your buttons to `StartRecording`,
+`PauseRecording`, `ResumeRecording` and `StopRecording` of `CameraRecorderBehaviour`. Its events
+`OnStateChanged`, `OnCompleted` (with the path) and `OnFailed` (with the reason) are in the Inspector.
+If the object is destroyed while recording, for example by a scene change, the file is still finished.
+
+## With code
+
 ```csharp
 using SunShine.CameraRecorder;
 
