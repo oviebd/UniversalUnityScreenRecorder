@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Threading.Tasks;
 using Unity.Profiling;
 using UnityEngine;
@@ -43,6 +42,9 @@ namespace SunShine.CameraRecorder
         bool _recordsCamera;
         bool _userPaused;
         bool _systemPaused;
+        bool _stopRequested;
+        double _finalElapsed;
+        RecorderState _reportedState = RecorderState.Idle;
         long _framesWritten;
         long _framesDropped;
 
@@ -64,6 +66,23 @@ namespace SunShine.CameraRecorder
 
         public RecorderState State { get; private set; } = RecorderState.Idle;
 
+        /// <summary>
+        /// The state changed. All events are raised on the main thread, and none is raised by Dispose.
+        /// </summary>
+        public event Action<RecorderState> StateChanged;
+
+        /// <summary>
+        /// The file with this path is finished, after StopAsync, at the time limit or because the
+        /// recording was interrupted.
+        /// </summary>
+        public event Action<string> Completed;
+
+        /// <summary>
+        /// The recording failed after it had started, and there is no file. Start throws its errors
+        /// and does not raise this.
+        /// </summary>
+        public event Action<RecorderException> Failed;
+
         /// <summary>Frames written to the current or last file.</summary>
         public long CapturedFrames => _framesWritten;
 
@@ -78,8 +97,8 @@ namespace SunShine.CameraRecorder
         internal long AudioFramesLost { get; private set; }
         internal long AudioFramesSilent { get; private set; }
 
-        /// <summary>Recorded time without pauses, in seconds.</summary>
-        internal double ElapsedSeconds => _clock.Elapsed(_now());
+        /// <summary>Recorded time of the current or last file in seconds, without pauses.</summary>
+        public double ElapsedSeconds => IsActive ? LimitedElapsed() : _finalElapsed;
 
         /// <summary>
         /// Starts recording a camera. The camera is rendered a second time into the recording.
@@ -103,6 +122,7 @@ namespace SunShine.CameraRecorder
             RequireActive("pause");
             _userPaused = true;
             ApplyPause();
+            ReportState();
         }
 
         public void Resume()
@@ -110,11 +130,12 @@ namespace SunShine.CameraRecorder
             RequireActive("resume");
             _userPaused = false;
             ApplyPause();
+            ReportState();
         }
 
         /// <summary>
-        /// Finishes the file and returns its path. Await it; blocking on the task from the main
-        /// thread would deadlock.
+        /// Finishes the file and returns its path. Also returns it when the recording has already
+        /// ended by itself. Await it; blocking on the task from the main thread would deadlock.
         /// </summary>
         public Task<string> StopAsync()
         {
@@ -125,10 +146,16 @@ namespace SunShine.CameraRecorder
             {
                 case RecorderState.Recording:
                 case RecorderState.Paused:
+                    _stopRequested = true;
+                    Task<string> task = _completion.Task;
                     State = RecorderState.Stopping;
-                    StopBackend();
-                    return _completion.Task;
+                    StopBackend(LimitedElapsed());
+                    ReportState();
+                    return task;
                 case RecorderState.Stopping:
+                    _stopRequested = true;
+                    return _completion.Task;
+                case RecorderState.Stopped when !_stopRequested: // the time limit ended it
                     return _completion.Task;
                 case RecorderState.Interrupted:
                 case RecorderState.Failed:
@@ -170,6 +197,7 @@ namespace SunShine.CameraRecorder
                 throw new RecorderException(RecorderErrorCode.NotSupported, "Recording needs Play mode.");
 
             BackendConfig config = BuildConfig();
+            _outputPath = config.OutputPath;
             try
             {
                 _camera = camera;
@@ -185,14 +213,16 @@ namespace SunShine.CameraRecorder
                 ReleaseResources();
                 _completion = null;
                 State = RecorderState.Failed;
+                ReportState();
                 throw;
             }
 
-            _outputPath = config.OutputPath;
             _framesWritten = 0;
             _framesDropped = 0;
             _userPaused = false;
             _systemPaused = false;
+            _stopRequested = false;
+            _finalElapsed = 0;
             _completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             _clock.Start(_now(), _settings.FrameRate);
             _backend.SetClock(0, true);
@@ -202,6 +232,7 @@ namespace SunShine.CameraRecorder
             AudioFramesWritten = AudioFramesLost = AudioFramesSilent = 0;
             FollowAudioListener();
             if (_useDriver) RecorderDriver.Add(this);
+            ReportState();
         }
 
         BackendConfig BuildConfig()
@@ -215,6 +246,9 @@ namespace SunShine.CameraRecorder
             if (_settings.RecordAudio && _settings.AudioBitrate <= 0)
                 throw new RecorderException(RecorderErrorCode.InvalidSettings,
                     $"AudioBitrate must be positive, but is {_settings.AudioBitrate}.");
+            if (!(_settings.MaxDurationSeconds >= 0))
+                throw new RecorderException(RecorderErrorCode.InvalidSettings,
+                    $"MaxDurationSeconds must be 0 or more, but is {_settings.MaxDurationSeconds}.");
             int sampleRate = _settings.RecordAudio ? AudioSettings.outputSampleRate : 0;
             if (_settings.RecordAudio && sampleRate <= 0)
                 throw new RecorderException(RecorderErrorCode.NotSupported,
@@ -231,7 +265,7 @@ namespace SunShine.CameraRecorder
                 AudioSampleRate = sampleRate,
                 GameVolume = 1,
                 MicrophoneVolume = 1,
-                OutputPath = ResolveOutputPath(_settings.OutputPath)
+                OutputPath = OutputPath.Reserve(_settings)
             };
         }
 
@@ -242,26 +276,6 @@ namespace SunShine.CameraRecorder
             if ((value & 1) == 0) return value;
             Debug.LogWarning($"[CameraRecorder] {name} must be even. Using {value - 1} instead of {value}.");
             return value - 1;
-        }
-
-        static string ResolveOutputPath(string requested)
-        {
-            try
-            {
-                string path = string.IsNullOrEmpty(requested)
-                    ? Path.Combine(Application.persistentDataPath, "CameraRecorder",
-                        $"rec_{DateTime.Now:yyyyMMdd_HHmmss_fff}.mp4")
-                    : Path.GetFullPath(requested);
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                if (File.Exists(path))
-                    throw new RecorderException(RecorderErrorCode.OutputFileExists, $"The file already exists: {path}");
-                return path;
-            }
-            catch (Exception e) when (!(e is RecorderException))
-            {
-                throw new RecorderException(RecorderErrorCode.OutputPathInvalid,
-                    $"Cannot write to '{requested}': {e.Message}");
-            }
         }
 
         void CreateTextures(int width, int height)
@@ -305,6 +319,14 @@ namespace SunShine.CameraRecorder
                 if (_recordsCamera ? _camera == null : _source == null)
                 {
                     Interrupt("The recorded camera or texture was destroyed.");
+                    return;
+                }
+
+                if (_settings.MaxDurationSeconds > 0 && _clock.Elapsed(_now()) >= _settings.MaxDurationSeconds)
+                {
+                    State = RecorderState.Stopping;
+                    StopBackend(_settings.MaxDurationSeconds);
+                    ReportState();
                     return;
                 }
 
@@ -378,7 +400,10 @@ namespace SunShine.CameraRecorder
                 switch (status.State)
                 {
                     case BackendState.Finishing:
-                        if (IsActive) State = RecorderState.Interrupted;
+                        if (!IsActive) break;
+                        _finalElapsed = LimitedElapsed();
+                        State = RecorderState.Interrupted;
+                        ReportState();
                         break;
                     case BackendState.Completed:
                         RecorderState final = State == RecorderState.Stopping
@@ -386,17 +411,24 @@ namespace SunShine.CameraRecorder
                             : RecorderState.Interrupted;
                         if (AudioFramesLost > 0)
                             Debug.LogWarning($"[CameraRecorder] {AudioFramesLost} audio samples were lost and replaced by silence.");
+                        if (IsActive) _finalElapsed = LimitedElapsed();
+                        string path = _outputPath;
                         ReleaseResources();
                         State = final;
-                        _completion.TrySetResult(_outputPath);
+                        _completion.TrySetResult(path);
+                        ReportState();
+                        Raise(Completed, path);
                         break;
                     case BackendState.Failed:
                         var error = new RecorderException(status.ErrorCode, _backend.GetErrorMessage());
                         // StopAsync delivers the error. Log it too when nobody is waiting yet.
-                        if (State != RecorderState.Stopping) Debug.LogError($"[CameraRecorder] {error.Message}");
+                        if (!_stopRequested) Debug.LogError($"[CameraRecorder] {error.Message}");
+                        if (IsActive) _finalElapsed = LimitedElapsed();
                         ReleaseResources();
                         State = RecorderState.Failed;
                         Complete(error);
+                        ReportState();
+                        Raise(Failed, error);
                         break;
                 }
             }
@@ -408,6 +440,7 @@ namespace SunShine.CameraRecorder
             _systemPaused = paused;
             ApplyPause();
             if (paused) _backend.AppPaused(_clock.Elapsed(_now()));
+            ReportState();
         }
 
         void ApplyPause()
@@ -429,12 +462,41 @@ namespace SunShine.CameraRecorder
         {
             Debug.LogWarning($"[CameraRecorder] Recording ended early: {reason}");
             State = RecorderState.Interrupted;
-            StopBackend();
+            StopBackend(LimitedElapsed());
+            ReportState();
         }
 
-        void StopBackend()
+        /// <summary>Recorded time, which passes the limit for a moment before the recording stops.</summary>
+        double LimitedElapsed()
         {
             double elapsed = _clock.Elapsed(_now());
+            return _settings.MaxDurationSeconds > 0 ? Math.Min(elapsed, _settings.MaxDurationSeconds) : elapsed;
+        }
+
+        /// <summary>Raises StateChanged. Call it last, because a handler may call any method.</summary>
+        void ReportState()
+        {
+            if (State == _reportedState) return;
+            _reportedState = State;
+            Raise(StateChanged, State);
+        }
+
+        /// <summary>An exception in a handler is logged and does not disturb the recording.</summary>
+        static void Raise<T>(Action<T> handlers, T value)
+        {
+            try
+            {
+                handlers?.Invoke(value);
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+            }
+        }
+
+        void StopBackend(double elapsed)
+        {
+            _finalElapsed = elapsed;
             _backend.SetClock(elapsed, false);
             _backend.Stop(elapsed);
         }
@@ -490,6 +552,8 @@ namespace SunShine.CameraRecorder
             DetachAudioTap();
             _backend?.Dispose();
             _backend = null;
+            OutputPath.Release(_outputPath);
+            _outputPath = null;
             _commands?.Release();
             _commands = null;
             DestroyTexture(ref _cameraTarget);

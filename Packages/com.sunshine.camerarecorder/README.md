@@ -29,8 +29,39 @@ string path = await recorder.StopAsync();
 recorder.Dispose();
 ```
 
-Without `OutputPath`, files go to `Application.persistentDataPath/CameraRecorder`.
-An existing file is never overwritten.
+The Package Manager offers a **Demo** sample: one scene to try every setting. Read `DemoControls.cs` first.
+The sample needs the Unity UI package.
+
+## Settings
+
+`RecorderSettings.FromQuality(RecorderQuality.High)` fills in the size, frame rate and bitrates. Pass a
+width and height for another full size than 1920x1080.
+
+| Quality | Size | Frames per second | Video | Sound |
+| --- | --- | --- | --- | --- |
+| Low | 50% | 24 | 2.6 Mbit/s | 96 kbit/s |
+| Medium | 75% | 24 | 5.2 Mbit/s | 128 kbit/s |
+| High | 100% | 30 | 10.5 Mbit/s | 192 kbit/s |
+| VeryHigh | 100% | 60 | 16.8 Mbit/s | 256 kbit/s, on Windows 192 |
+
+The bitrate is a target. A simple picture makes a smaller file. The game must run at least as fast as
+the recording: set `Application.targetFrameRate = 60` on phones for VeryHigh.
+
+- `MaxDurationSeconds` stops the recording by itself and finishes the file. Paused time does not count.
+- Files go to `Application.persistentDataPath/<FolderName>/<FileName>.mp4`. The folder is
+  `CameraRecorder` and the name is the date and time unless you set them. If the name exists, the file
+  becomes `Clip (1).mp4`.
+- `OutputPath` sets the full path instead. `Start` throws if that file exists.
+
+## Events
+
+```csharp
+recorder.StateChanged += state => Debug.Log(state);
+recorder.Completed += path => Debug.Log($"Saved {path}");   // also at the time limit
+recorder.Failed += error => Debug.Log(error.Code);          // there is no file
+```
+
+They are raised on the main thread. `Start` throws its own errors, and `Dispose` raises no events.
 
 ## Behavior
 

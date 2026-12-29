@@ -28,10 +28,56 @@ namespace SunShine.CameraRecorder
         public int AudioBitrate = 128_000;
 
         /// <summary>
-        /// Full path of the MP4 to create. When empty, a timestamped file is created under
-        /// Application.persistentDataPath. An existing file is never overwritten.
+        /// Recorded seconds after which the recording stops by itself and finishes the file. Paused
+        /// time does not count. 0 means no limit.
+        /// </summary>
+        public float MaxDurationSeconds = 0;
+
+        /// <summary>
+        /// Folder under Application.persistentDataPath for the file. May contain subfolders, such as
+        /// "Replays/Level 1".
+        /// </summary>
+        public string FolderName = "CameraRecorder";
+
+        /// <summary>
+        /// Name of the file, with or without ".mp4". If it exists, a number is added: "Clip (1).mp4".
+        /// When empty, the name is made from the date and time.
+        /// </summary>
+        public string FileName;
+
+        /// <summary>
+        /// Full path of the MP4 to create. When set, FolderName and FileName are ignored, and Start
+        /// throws if the file exists.
         /// </summary>
         public string OutputPath;
+
+        /// <summary>
+        /// Settings with the size, frame rate and bitrates of a preset. Everything else keeps its
+        /// default and can be changed afterwards.
+        /// </summary>
+        /// <param name="width">Width at full size. Low and Medium record a smaller picture.</param>
+        /// <param name="height">Height at full size.</param>
+        public static RecorderSettings FromQuality(RecorderQuality quality, int width = 1920, int height = 1080)
+        {
+            switch (quality)
+            {
+                case RecorderQuality.Low: return Preset(width, height, 0.5f, 24, 2_600_000, 96_000);
+                case RecorderQuality.Medium: return Preset(width, height, 0.75f, 24, 5_200_000, 128_000);
+                case RecorderQuality.High: return Preset(width, height, 1, 30, 10_500_000, 192_000);
+                case RecorderQuality.VeryHigh: return Preset(width, height, 1, 60, 16_800_000, 256_000);
+                default: throw new ArgumentOutOfRangeException(nameof(quality), quality, null);
+            }
+        }
+
+        static RecorderSettings Preset(int width, int height, float scale, int frameRate, int videoBitrate, int audioBitrate) =>
+            new RecorderSettings
+            {
+                Width = (int)(width * scale) & ~1, // video sizes are even
+                Height = (int)(height * scale) & ~1,
+                FrameRate = frameRate,
+                VideoBitrate = videoBitrate,
+                AudioBitrate = audioBitrate
+            };
 
         internal RecorderSettings Clone() => (RecorderSettings)MemberwiseClone();
     }

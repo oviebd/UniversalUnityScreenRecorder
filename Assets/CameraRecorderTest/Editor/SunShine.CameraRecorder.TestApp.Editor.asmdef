@@ -1,7 +1,7 @@
 {
   "name": "SunShine.CameraRecorder.TestApp.Editor",
   "rootNamespace": "SunShine.CameraRecorder.TestApp.Editor",
-  "references": ["SunShine.CameraRecorder.TestApp"],
+  "references": ["SunShine.CameraRecorder", "SunShine.CameraRecorder.TestApp", "SunShine.CameraRecorder.Demo", "UnityEngine.UI"],
   "includePlatforms": ["Editor"],
   "autoReferenced": false
 }

@@ -1,6 +1,11 @@
 # Changelog
 
 ## [0.4.0] - Unreleased
+- `RecorderSettings.FromQuality` has four presets: Low, Medium, High and VeryHigh.
+- `MaxDurationSeconds` stops a recording by itself. Paused time does not count.
+- `FolderName` and `FileName` choose where the file goes. A name that exists gets a number.
+- Events `StateChanged`, `Completed` and `Failed`, and `CameraRecorder.ElapsedSeconds`.
+- An example scene, in the Package Manager under Samples.
 - A native plugin that does not match the C# code now gives a `PluginNotLoaded` error that says so.
 - Experimental: record on 64-bit Windows 10 or newer with Direct3D 11. Tested on one PC, with an NVIDIA card.
 

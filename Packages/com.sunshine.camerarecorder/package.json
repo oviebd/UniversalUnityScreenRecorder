@@ -4,5 +4,12 @@
   "displayName": "Camera Recorder",
   "description": "Records a Camera or RenderTexture to MP4 at runtime.",
   "unity": "2022.3",
-  "author": { "name": "SunShine" }
+  "author": { "name": "SunShine" },
+  "samples": [
+    {
+      "displayName": "Demo",
+      "description": "One scene to try every setting, with short scripts to learn from.",
+      "path": "Samples~/Demo"
+    }
+  ]
 }

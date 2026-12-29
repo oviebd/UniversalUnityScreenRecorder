@@ -10,6 +10,8 @@ namespace SunShine.CameraRecorder
     {
         static RecorderDriver s_instance;
 
+        // Event handlers of the game may dispose any recorder while a loop runs, so the loops go
+        // backwards and check the index.
         readonly List<CameraRecorder> _recorders = new List<CameraRecorder>();
         readonly WaitForEndOfFrame _endOfFrame = new WaitForEndOfFrame();
 
@@ -34,23 +36,27 @@ namespace SunShine.CameraRecorder
             while (true)
             {
                 yield return _endOfFrame;
-                for (int i = _recorders.Count - 1; i >= 0; i--) _recorders[i].Capture();
+                for (int i = _recorders.Count - 1; i >= 0; i--)
+                    if (i < _recorders.Count) _recorders[i].Capture();
             }
         }
 
         void Update()
         {
-            for (int i = _recorders.Count - 1; i >= 0; i--) _recorders[i].Poll();
+            for (int i = _recorders.Count - 1; i >= 0; i--)
+                if (i < _recorders.Count) _recorders[i].Poll();
         }
 
         void OnApplicationPause(bool paused)
         {
-            for (int i = _recorders.Count - 1; i >= 0; i--) _recorders[i].SetSystemPaused(paused);
+            for (int i = _recorders.Count - 1; i >= 0; i--)
+                if (i < _recorders.Count) _recorders[i].SetSystemPaused(paused);
         }
 
         void OnDestroy()
         {
-            for (int i = _recorders.Count - 1; i >= 0; i--) _recorders[i].Dispose();
+            for (int i = _recorders.Count - 1; i >= 0; i--)
+                if (i < _recorders.Count) _recorders[i].Dispose();
             if (s_instance == this) s_instance = null;
         }
     }

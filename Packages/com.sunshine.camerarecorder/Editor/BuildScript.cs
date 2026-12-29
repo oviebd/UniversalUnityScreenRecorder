@@ -15,14 +15,14 @@ namespace SunShine.CameraRecorder.Editor
     /// <summary>
     /// Command-line builds of the test app. Options:
     /// -sscr-colorspace linear|gamma, -sscr-pipeline project|builtin, -sscr-build-path PATH,
-    /// -sscr-dev (development build), -sscr-simulator (iOS Simulator instead of a device),
+    /// -sscr-scene PATH (another scene than the test scene), -sscr-dev (development build), -sscr-simulator (iOS Simulator instead of a device),
     /// -sscr-graphics gles|vulkan and -sscr-arm64 (Android: 64-bit only, builds faster).
     /// Project settings files are restored after the build. Do not run this from an open editor
     /// with unsaved settings.
     /// </summary>
     public static class BuildScript
     {
-        const string TestScene = "Assets/CameraRecorderTest/RecorderTest.unity";
+        const string DefaultScene = "Assets/CameraRecorderTest/RecorderTest.unity";
         const string TestAppId = "com.sunshine.camerarecorder.test";
         const string PluginRoot = "Packages/com.sunshine.camerarecorder/Plugins/";
 
@@ -160,7 +160,7 @@ namespace SunShine.CameraRecorder.Editor
             if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
             BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
-                scenes = new[] { TestScene },
+                scenes = new[] { Option("-sscr-scene", DefaultScene) },
                 target = target,
                 locationPathName = path,
                 options = HasFlag("-sscr-dev") ? BuildOptions.Development : BuildOptions.None

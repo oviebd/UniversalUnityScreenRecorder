@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -119,6 +120,8 @@ namespace SunShine.CameraRecorder.Tests
                 CodeOf(() => Create(new RecorderSettings { VideoBitrate = 0 }).Start(_source)));
             Assert.AreEqual(RecorderErrorCode.InvalidSettings,
                 CodeOf(() => Create(new RecorderSettings { RecordAudio = true, AudioBitrate = 0 }).Start(_source)));
+            Assert.AreEqual(RecorderErrorCode.InvalidSettings,
+                CodeOf(() => Create(new RecorderSettings { MaxDurationSeconds = -1 }).Start(_source)));
         }
 
         [Test]
@@ -338,6 +341,151 @@ namespace SunShine.CameraRecorder.Tests
             Assert.AreEqual(RecorderErrorCode.NotRecording, CodeOf(recorder.StopAsync()));
             Assert.AreEqual(RecorderErrorCode.NotRecording, CodeOf(() => recorder.Pause()));
             Assert.AreEqual(RecorderErrorCode.NotRecording, CodeOf(() => recorder.Resume()));
+        }
+
+        [Test]
+        public void RecordingStopsAtTheLimitWithoutCountingPauses()
+        {
+            CameraRecorder recorder = Create(new RecorderSettings { Width = 64, Height = 64, MaxDurationSeconds = 3 });
+            string completed = null;
+            recorder.Completed += path => completed = path;
+            recorder.Start(_source);
+            _now += 2;
+            recorder.Pause();
+            _now += 10;
+            recorder.Capture();
+            Assert.AreEqual(RecorderState.Paused, recorder.State);
+            recorder.Resume();
+            _now += 0.9;
+            recorder.Capture();
+            Assert.AreEqual(RecorderState.Recording, recorder.State);
+            _now += 0.2;
+            Assert.AreEqual(3, recorder.ElapsedSeconds, 1e-9);
+            recorder.Capture();
+            Assert.AreEqual(RecorderState.Stopping, recorder.State);
+            Assert.AreEqual(3, _backend.StoppedAt, 1e-9);
+            Assert.AreEqual(1, _backend.Submitted);
+
+            _backend.Status.State = BackendState.Completed;
+            recorder.Poll();
+            Assert.AreEqual(RecorderState.Stopped, recorder.State);
+            Assert.AreEqual(_path, completed);
+            Assert.AreEqual(_path, recorder.StopAsync().Result);
+            _now += 5;
+            Assert.AreEqual(3, recorder.ElapsedSeconds, 1e-9);
+        }
+
+        [Test]
+        public void EventsFollowTheRecording()
+        {
+            CameraRecorder recorder = Create();
+            var events = new List<string>();
+            recorder.StateChanged += state => events.Add(state.ToString());
+            recorder.Completed += path => events.Add("file " + (path == _path));
+            recorder.Failed += error => events.Add("error " + error.Code);
+
+            recorder.Start(_source);
+            recorder.Pause();
+            recorder.Pause();
+            recorder.Resume();
+            recorder.StopAsync();
+            _backend.Status.State = BackendState.Completed;
+            recorder.Poll();
+            CollectionAssert.AreEqual(
+                new[] { "Recording", "Paused", "Recording", "Stopping", "Stopped", "file True" }, events);
+
+            events.Clear();
+            recorder.Start(_source);
+            recorder.StopAsync();
+            _backend.Status.State = BackendState.Failed;
+            _backend.Status.ErrorCode = RecorderErrorCode.NoFrames;
+            recorder.Poll();
+            recorder.Dispose();
+            CollectionAssert.AreEqual(new[] { "Recording", "Stopping", "Failed", "error NoFrames" }, events);
+        }
+
+        [Test]
+        public void HandlersMayThrowDisposeOrStartAgain()
+        {
+            CameraRecorder recorder = Create();
+            int started = 0;
+            recorder.StateChanged += state =>
+            {
+                if (state == RecorderState.Recording && started++ == 0) throw new InvalidOperationException("from the game");
+            };
+            recorder.Completed += path => recorder.Start(_source);
+            LogAssert.Expect(LogType.Exception, "InvalidOperationException: from the game");
+            recorder.Start(_source);
+            recorder.StopAsync();
+            _backend.Status.State = BackendState.Completed;
+            recorder.Poll();
+            Assert.AreEqual(RecorderState.Recording, recorder.State);
+            Assert.AreEqual(2, started);
+
+            recorder.StateChanged += state => recorder.Dispose();
+            Task<string> stop = recorder.StopAsync();
+            Assert.AreEqual(RecorderState.Disposed, recorder.State);
+            Assert.AreEqual(RecorderErrorCode.Disposed, CodeOf(stop));
+        }
+
+        [Test]
+        public void NamesBecomeAFreePath()
+        {
+            string folder = "Tests/" + Guid.NewGuid();
+            string directory = Path.Combine(Application.persistentDataPath, folder.Replace('/', Path.DirectorySeparatorChar));
+            var settings = new RecorderSettings { FolderName = folder, FileName = "Clip.mp4" };
+            var paths = new List<string>();
+            try
+            {
+                paths.Add(OutputPath.Reserve(settings)); // no file yet, only reserved
+                Assert.AreEqual(Path.Combine(directory, "Clip.mp4"), paths[0]);
+                paths.Add(OutputPath.Reserve(settings));
+                Assert.AreEqual(Path.Combine(directory, "Clip (1).mp4"), paths[1]);
+                File.WriteAllText(paths[0], "x");
+                OutputPath.Release(paths[0]);
+                OutputPath.Release(paths[1]);
+                Assert.AreEqual(paths[1], OutputPath.Reserve(settings));
+
+                settings.FileName = null;
+                paths.Add(OutputPath.Reserve(settings));
+                StringAssert.StartsWith("rec_", Path.GetFileName(paths[2]));
+            }
+            finally
+            {
+                foreach (string path in paths) OutputPath.Release(path);
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            }
+        }
+
+        [TestCase("../Other", "Clip")]
+        [TestCase("/tmp", "Clip")]
+        [TestCase("C:\\Temp", "Clip")]
+        [TestCase("A//B", "Clip")]
+        [TestCase("Clips", "a/b")]
+        [TestCase("Clips", "what?")]
+        [TestCase("Clips", ".mp4")]
+        public void BadNamesAreRefused(string folder, string file)
+        {
+            var settings = new RecorderSettings { FolderName = folder, FileName = file };
+            Assert.AreEqual(RecorderErrorCode.OutputPathInvalid, CodeOf(() => OutputPath.Reserve(settings)));
+        }
+
+        [TestCase(RecorderQuality.Low, 960, 540, 24, 2_600_000, 96_000)]
+        [TestCase(RecorderQuality.Medium, 1440, 810, 24, 5_200_000, 128_000)]
+        [TestCase(RecorderQuality.High, 1920, 1080, 30, 10_500_000, 192_000)]
+        [TestCase(RecorderQuality.VeryHigh, 1920, 1080, 60, 16_800_000, 256_000)]
+        public void QualityPresets(RecorderQuality quality, int width, int height, int frameRate, int video, int audio)
+        {
+            RecorderSettings settings = RecorderSettings.FromQuality(quality);
+            Assert.AreEqual((width, height, frameRate, video, audio),
+                (settings.Width, settings.Height, settings.FrameRate, settings.VideoBitrate, settings.AudioBitrate));
+        }
+
+        [Test]
+        public void PresetSizesAreEven()
+        {
+            RecorderSettings settings = RecorderSettings.FromQuality(RecorderQuality.Medium, 1170, 2532);
+            Assert.AreEqual((876, 1898), (settings.Width, settings.Height));
         }
 
         [Test]

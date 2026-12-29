@@ -1,0 +1,69 @@
+using System;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace SunShine.CameraRecorder.Demo
+{
+    /// <summary>
+    /// The Start, Pause, Resume and Stop buttons. This is the script to read first: it is
+    /// everything a game needs to record.
+    /// </summary>
+    public sealed class DemoControls : MonoBehaviour
+    {
+        [SerializeField] Camera _camera;
+        [SerializeField] DemoSettings _settings;
+        [SerializeField] DemoInfo _info;
+        [SerializeField] Button _start;
+        [SerializeField] Button _pause;
+        [SerializeField] Button _resume;
+        [SerializeField] Button _stop;
+
+        CameraRecorder _recorder;
+
+        void Start()
+        {
+            Application.targetFrameRate = 60; // phones run at 30 otherwise, and VeryHigh records 60
+            ShowState(RecorderState.Idle);
+        }
+
+        // Cancels a recording that is still running.
+        void OnDestroy() => _recorder?.Dispose();
+
+        public void StartRecording()
+        {
+            try
+            {
+                RecorderSettings settings = _settings.Read();
+                _recorder?.Dispose();
+                _recorder = new CameraRecorder(settings);
+                _recorder.StateChanged += ShowState;
+                _recorder.Completed += _info.ShowFile;
+                _recorder.Failed += _info.ShowError;
+                _info.Watch(_recorder);
+                _recorder.Start(_camera);
+            }
+            catch (Exception e) // for example a file name that is not valid
+            {
+                _info.ShowError(e);
+            }
+        }
+
+        public void PauseRecording() => _recorder.Pause();
+
+        public void ResumeRecording() => _recorder.Resume();
+
+        // Completed reports the file. A script can also use: string path = await _recorder.StopAsync();
+        public void StopRecording() => _recorder.StopAsync();
+
+        void ShowState(RecorderState state)
+        {
+            bool active = state == RecorderState.Recording || state == RecorderState.Paused;
+            bool busy = active || state == RecorderState.Stopping;
+            _start.interactable = !busy;
+            _pause.interactable = state == RecorderState.Recording;
+            _resume.interactable = state == RecorderState.Paused;
+            _stop.interactable = active;
+            _settings.SetLocked(busy);
+        }
+    }
+}

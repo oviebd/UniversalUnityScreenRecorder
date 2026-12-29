@@ -28,3 +28,7 @@ results*.xml
 /Native/Android/**/.cxx/
 /Native/Android/local.properties
 /Native/Windows/build/
+
+# Unity package folders. A global *~ rule would hide them.
+!Samples~/
+!Documentation~/
