@@ -23,6 +23,14 @@ namespace SunShine.CameraRecorder.Demo
             _result.text = $"File ({megabytes:0.00} MB): {path}";
         }
 
+        /// <summary>The file of the watched recorder, and its copy in the gallery.</summary>
+        public void ShowRecording(string path)
+        {
+            ShowFile(path);
+            if (_recorder.GalleryPath != null) _result.text += $"\nCopy: {_recorder.GalleryPath}";
+            if (_recorder.GalleryError != null) _result.text += $"\nNo copy: {_recorder.GalleryError.Message}";
+        }
+
         public void ShowError(Exception error) => ShowReason(error.Message);
 
         public void ShowReason(string reason) => _result.text = $"Error: {reason}";

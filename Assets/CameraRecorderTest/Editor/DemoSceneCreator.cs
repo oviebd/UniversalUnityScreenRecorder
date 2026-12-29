@@ -32,6 +32,8 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             CreateCameraCanvas(camera);
             DemoInfo info = CreatePanel(camera);
             CreateRecordButton(camera, info);
+            var gallery = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(GalleryCreator.Path));
+            Set(info.GetComponent<DemoControls>(), ("_gallery", gallery.GetComponent<RecordingGallery>()));
             new GameObject("Event System", typeof(EventSystem), typeof(DemoInput));
             EditorSceneManager.SaveScene(scene, Folder + "CameraRecorderDemo.unity");
             AssetDatabase.SaveAssets();
@@ -126,6 +128,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
                 ("_pause", CreateButton(row.transform, "Pause", controls.PauseRecording)),
                 ("_resume", CreateButton(row.transform, "Resume", controls.ResumeRecording)),
                 ("_stop", CreateButton(row.transform, "Stop", controls.StopRecording)));
+            CreateButton(row.transform, "Gallery", controls.OpenGallery);
 
             Text progress = CreateText(panel.transform, "Progress", "State: Idle", TextAnchor.UpperLeft);
             SetHeight(progress, 66);
@@ -195,6 +198,10 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             InputField folder = CreateField(parent, "Folder", "CameraRecorder", InputField.ContentType.Standard);
             InputField file = CreateField(parent, "File name", "", InputField.ContentType.Standard);
             ((Text)file.placeholder).text = "date and time";
+            Toggle save = CreateToggle(parent, "Save to Gallery");
+            save.isOn = false;
+            Text saveHint = save.GetComponentInChildren<Text>();
+            saveHint.color = s_text;
 
             UnityEventTools.AddVoidPersistentListener(quality.onValueChanged, settings.ShowPreset);
             UnityEventTools.AddVoidPersistentListener(width.onValueChanged, settings.ShowPreset);
@@ -203,12 +210,13 @@ namespace SunShine.CameraRecorder.TestApp.Editor
                 ("_result", result), ("_frameRate", rate), ("_videoBitrate", video), ("_audioBitrate", audio),
                 ("_recordAudio", sound), ("_gameVolume", gameVolume), ("_recordMicrophone", microphone),
                 ("_microphoneVolume", microphoneVolume), ("_microphoneHint", hint),
-                ("_maxDuration", limit), ("_folderName", folder), ("_fileName", file));
+                ("_maxDuration", limit), ("_folderName", folder), ("_fileName", file),
+                ("_saveToGallery", save), ("_galleryHint", saveHint));
         }
 
         // ---------------------------------------------------------------- Building blocks
 
-        static Canvas CreateCanvas(string name, RenderMode mode)
+        internal static Canvas CreateCanvas(string name, RenderMode mode)
         {
             var canvas = new GameObject(name, typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster)).GetComponent<Canvas>();
             canvas.renderMode = mode;
@@ -220,7 +228,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
         }
 
         /// <summary>A label on the left. Returns the parent for what goes on the right.</summary>
-        static Transform CreateRow(Transform parent, string label)
+        internal static Transform CreateRow(Transform parent, string label)
         {
             var row = new GameObject(label, typeof(HorizontalLayoutGroup));
             row.transform.SetParent(parent, false);
@@ -230,7 +238,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             return row.transform;
         }
 
-        static InputField CreateField(Transform parent, string label, string value, InputField.ContentType type)
+        internal static InputField CreateField(Transform parent, string label, string value, InputField.ContentType type)
         {
             var field = Add(CreateRow(parent, label), DefaultControls.CreateInputField(Resources())).GetComponent<InputField>();
             field.contentType = type;
@@ -239,7 +247,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             return field;
         }
 
-        static Dropdown CreateDropdown(Transform parent, string label, params string[] options)
+        internal static Dropdown CreateDropdown(Transform parent, string label, params string[] options)
         {
             var dropdown = Add(CreateRow(parent, label), DefaultControls.CreateDropdown(Resources())).GetComponent<Dropdown>();
             dropdown.ClearOptions();
@@ -247,7 +255,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             return dropdown;
         }
 
-        static Toggle CreateToggle(Transform parent, string label)
+        internal static Toggle CreateToggle(Transform parent, string label)
         {
             var toggle = Add(CreateRow(parent, label), DefaultControls.CreateToggle(Resources())).GetComponent<Toggle>();
             toggle.GetComponentInChildren<Text>().text = "";
@@ -258,7 +266,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             return toggle;
         }
 
-        static Slider CreateSlider(Transform parent, string label)
+        internal static Slider CreateSlider(Transform parent, string label)
         {
             var slider = Add(CreateRow(parent, label), DefaultControls.CreateSlider(Resources())).GetComponent<Slider>();
             slider.maxValue = 2;
@@ -266,7 +274,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             return slider;
         }
 
-        static Button CreateButton(Transform parent, string label, UnityAction onClick)
+        internal static Button CreateButton(Transform parent, string label, UnityAction onClick)
         {
             var button = Add(parent, DefaultControls.CreateButton(Resources())).GetComponent<Button>();
             button.name = label;
@@ -275,7 +283,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             return button;
         }
 
-        static GameObject Add(Transform parent, GameObject control)
+        internal static GameObject Add(Transform parent, GameObject control)
         {
             control.transform.SetParent(parent, false);
             ShareWidth(control.transform);
@@ -283,7 +291,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             return control;
         }
 
-        static Text CreateText(Transform parent, string name, string value, TextAnchor alignment)
+        internal static Text CreateText(Transform parent, string name, string value, TextAnchor alignment)
         {
             var text = new GameObject(name, typeof(Text)).GetComponent<Text>();
             text.transform.SetParent(parent, false);
@@ -296,7 +304,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             return text;
         }
 
-        static void SetLayout(HorizontalOrVerticalLayoutGroup group, int padding, float spacing)
+        internal static void SetLayout(HorizontalOrVerticalLayoutGroup group, int padding, float spacing)
         {
             group.padding = new RectOffset(padding, padding, padding, padding);
             group.spacing = spacing;
@@ -305,7 +313,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             group.childForceExpandHeight = group is HorizontalLayoutGroup;
         }
 
-        static void SetHeight(Component item, float height)
+        internal static void SetHeight(Component item, float height)
         {
             var layout = item.gameObject.AddComponent<LayoutElement>();
             layout.minHeight = layout.preferredHeight = height;
@@ -313,7 +321,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
         }
 
         /// <summary>All items of a row get the same width, whatever they contain.</summary>
-        static void ShareWidth(Component item)
+        internal static void ShareWidth(Component item)
         {
             var layout = item.gameObject.AddComponent<LayoutElement>();
             layout.minWidth = layout.preferredWidth = 0;
@@ -321,7 +329,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             layout.layoutPriority = 2; // input fields ask for the width of their text with priority 1
         }
 
-        static void Stretch(RectTransform rect, Vector2 margin)
+        internal static void Stretch(RectTransform rect, Vector2 margin)
         {
             rect.anchorMin = Vector2.zero;
             rect.anchorMax = Vector2.one;
@@ -341,7 +349,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             serialized.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        static DefaultControls.Resources Resources()
+        internal static DefaultControls.Resources Resources()
         {
             Sprite Load(string name) => AssetDatabase.GetBuiltinExtraResource<Sprite>($"UI/Skin/{name}.psd");
             return new DefaultControls.Resources

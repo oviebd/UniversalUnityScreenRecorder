@@ -115,5 +115,14 @@ namespace SunShine.CameraRecorder
         BackendStatus GetStatus();
 
         string GetErrorMessage();
+
+        /// <summary>
+        /// Copies the completed file to the gallery in the background. Only where Capabilities has
+        /// SaveToGallery. The copy goes on after Dispose.
+        /// </summary>
+        void SaveToGallery(string path, string folder);
+
+        /// <summary>False while the copy runs. Exactly one of the results is not null after that.</summary>
+        bool TryGetSaveResult(out string galleryPath, out RecorderException error);
     }
 }

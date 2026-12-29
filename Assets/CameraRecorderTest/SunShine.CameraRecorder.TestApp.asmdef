@@ -1,6 +1,6 @@
 {
   "name": "SunShine.CameraRecorder.TestApp",
   "rootNamespace": "SunShine.CameraRecorder.TestApp",
-  "references": ["SunShine.CameraRecorder", "Unity.InputSystem", "UnityEngine.UI"],
+  "references": ["SunShine.CameraRecorder", "SunShine.CameraRecorder.UI", "Unity.InputSystem", "UnityEngine.UI"],
   "autoReferenced": false
 }

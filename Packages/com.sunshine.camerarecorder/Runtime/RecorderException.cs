@@ -18,7 +18,11 @@ namespace SunShine.CameraRecorder
         EncoderSetupFailed = 11,
         EncodingFailed = 12,
         Disposed = 13,
-        MicrophonePermissionDenied = 14
+        MicrophonePermissionDenied = 14,
+        /// <summary>The system does not let the app write to the gallery. The recording itself is kept.</summary>
+        GalleryPermissionDenied = 15,
+        /// <summary>The copy to the gallery failed. The recording itself is kept.</summary>
+        SaveToGalleryFailed = 16
     }
 
     public sealed class RecorderException : Exception

@@ -28,6 +28,15 @@ namespace SunShine.CameraRecorder
         public void AppPaused(double elapsed) { }
         public BackendStatus GetStatus() => default;
         public string GetErrorMessage() => string.Empty;
+        public void SaveToGallery(string path, string folder) { }
+
+        public bool TryGetSaveResult(out string galleryPath, out RecorderException error)
+        {
+            galleryPath = null;
+            error = new RecorderException(RecorderErrorCode.NotSupported, "There is no gallery.");
+            return true;
+        }
+
         public void Dispose() { }
     }
 }

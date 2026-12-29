@@ -63,6 +63,7 @@ MonoBehaviour:
     FolderName: CameraRecorder
     FileName: 
     OutputPath: 
+    SaveToGallery: 0
   OnStateChanged:
     m_PersistentCalls:
       m_Calls: []

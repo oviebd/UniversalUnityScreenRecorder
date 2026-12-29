@@ -74,6 +74,13 @@ namespace SunShine.CameraRecorder
         public string OutputPath;
 
         /// <summary>
+        /// Also copies the finished file to where the user looks for videos, in a folder with the name
+        /// of FolderName: the Movies folder on macOS. If that fails, a warning is logged and the
+        /// recording itself is kept. See CameraRecorder.GalleryPath and GalleryError.
+        /// </summary>
+        public bool SaveToGallery = false;
+
+        /// <summary>
         /// Settings with the size, frame rate and bitrates of a preset. Everything else keeps its
         /// default and can be changed afterwards.
         /// </summary>

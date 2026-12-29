@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Threading.Tasks;
+using SunShine.CameraRecorder.UI;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -64,6 +65,11 @@ namespace SunShine.CameraRecorder.TestApp
                 await RecordCodecs();
                 return;
             }
+            if (HasFlag("-sscr-gallery"))
+            {
+                await RunGallery();
+                return;
+            }
             _width = Screen.width;
             Field("Folder", s_folder);
             Field("File name", "Clip");
@@ -99,8 +105,8 @@ namespace SunShine.CameraRecorder.TestApp
 
             await RecordCodecs();
 
-            Field("Time limit, s (0 = none)", "0");
-            Field("File name", "");
+            await RunGallery();
+
             Get<Toggle>("Record game sound").isOn = false;
             Click("Start");
             await Task.Delay(1500);
@@ -118,6 +124,94 @@ namespace SunShine.CameraRecorder.TestApp
             Screenshot("error");
             await Task.Delay(500);
         }
+
+        /// <summary>Records files of different shapes, copies them to the system's gallery and uses the app's gallery.</summary>
+        async Task RunGallery()
+        {
+            string folder = s_folder + "/Gallery";
+            Field("Folder", folder);
+            Field("Time limit, s (0 = none)", "3");
+            Get<Toggle>("Record game sound").isOn = true;
+            Get<Toggle>("Save to Gallery").isOn = true;
+            Get<Dropdown>("Quality").value = 0;
+            string copy = null;
+            for (int i = 0; i < 3; i++)
+            {
+                Get<Dropdown>("Codec").value = i == 1 ? 1 : 0;
+                Field("Full width", i == 2 ? "1080" : "1920");
+                Field("Full height", i == 2 ? "1920" : "1080");
+                Field("File name", i == 2 ? "Portrait" : "Movie 50% #1 \u09ad\u09bf\u09a1\u09bf\u0993"); // twice the same name
+                Click("Start");
+                await Finished($"gallery {i}");
+                string[] lines = Result().Split('\n');
+                string file = lines[0].Substring(lines[0].IndexOf(": ", StringComparison.Ordinal) + 2);
+                copy = lines.Length > 1 && lines[1].StartsWith("Copy: ") ? lines[1].Substring(6) : null;
+                Check(File.Exists(copy) && new FileInfo(copy).Length == new FileInfo(file).Length, $"the copy is complete: {copy}");
+            }
+            Get<Toggle>("Save to Gallery").isOn = false;
+            Get<Dropdown>("Codec").value = 0;
+            Field("Full width", "1920");
+            Field("Full height", "1080");
+
+            string broken = Path.Combine(Application.persistentDataPath, folder, "Broken.mp4");
+            File.WriteAllText(broken, "not a video");
+            Vector2 start = Get<Button>("Start").transform.position;
+            Click("Gallery");
+            await Task.Delay(3000);
+            GalleryItem[] items = FindObjectsByType<GalleryItem>(FindObjectsSortMode.None);
+            Array.Sort(items, (a, b) => a.transform.GetSiblingIndex() - b.transform.GetSiblingIndex());
+            Check(items.Length == 4 && items[0].Path == broken, $"{items.Length} recordings, the newest first");
+            Check(Array.TrueForAll(items, item => !item.WaitsForThumbnail), "every thumbnail was tried");
+            Check(!items[0].GetComponent<Button>().interactable && items[1].GetComponent<Button>().interactable, "only a broken file cannot be opened");
+            var hits = new System.Collections.Generic.List<RaycastResult>();
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = start }, hits);
+            Check(hits[0].gameObject.GetComponentInParent<RecordingGallery>() != null, "the gallery covers the buttons behind it");
+            Screenshot("gallery");
+            await Task.Delay(300);
+
+            items[1].GetComponent<Button>().onClick.Invoke();
+            await Task.Delay(1500);
+            Click("Play or Pause");
+            string pausedAt = PlayerText();
+            Check(pausedAt.StartsWith("0:01 / 0:03"), $"it plays: {pausedAt}");
+            Screenshot("gallery_portrait");
+            await Task.Delay(1200);
+            Check(PlayerText() == pausedAt, "pause");
+            Click("Play or Pause");
+            await Task.Delay(3000);
+            Check(PlayerText().StartsWith("0:03") && GameObject.Find("Play or Pause").transform.Find("Play").gameObject.activeSelf, $"the end: {PlayerText()}");
+            Click("Play or Pause");
+            await Task.Delay(1000);
+            Check(!PlayerText().StartsWith("0:03"), $"it plays again: {PlayerText()}");
+            Click("Close Player");
+            items[2].GetComponent<Button>().onClick.Invoke();
+            await Task.Delay(1200);
+            Check(PlayerText().StartsWith("0:0") && PlayerText().EndsWith("0:03"), $"HEVC plays: {PlayerText()}");
+            Screenshot("gallery_hevc");
+            await Task.Delay(300);
+            Click("Close Player");
+
+            items[0].transform.Find("Delete").GetComponent<Button>().onClick.Invoke();
+            Screenshot("gallery_question");
+            await Task.Delay(300);
+            Click("Keep");
+            Check(File.Exists(broken), "keep");
+            foreach (int i in new[] { 0, 1 })
+            {
+                items[i].transform.Find("Delete").GetComponent<Button>().onClick.Invoke();
+                Click("Delete Now");
+                Check(!File.Exists(items[i].Path), "delete");
+            }
+            await Task.Delay(100);
+            Check(GameObject.Find("Message").GetComponent<Text>().text == "2 recordings" && File.Exists(copy), "the copy stays");
+            Click("Close Gallery");
+            Check(!FindAnyObjectByType<RecordingGallery>().IsOpen, "closed");
+            Field("Folder", s_folder);
+            Field("Time limit, s (0 = none)", "0");
+            Field("File name", "");
+        }
+
+        static string PlayerText() => GameObject.Find("Player Message").GetComponent<Text>().text;
 
         /// <summary>Both codecs at High, HEVC with a pause, and both with few bits.</summary>
         async Task RecordCodecs()
@@ -317,7 +411,7 @@ namespace SunShine.CameraRecorder.TestApp
         {
             for (int i = 0; i < 100 && Result() == ""; i++) await Task.Delay(100);
             Check(Result().StartsWith("File"), $"{name}: {Result()} | {Progress().Replace("\n", ", ")}");
-            string path = Result().Substring(Result().IndexOf(": ", StringComparison.Ordinal) + 2);
+            string path = Result().Split('\n')[0].Substring(Result().IndexOf(": ", StringComparison.Ordinal) + 2);
             Check(File.Exists(path), "the file exists");
             await Task.Yield();
         }

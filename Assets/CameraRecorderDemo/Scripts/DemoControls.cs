@@ -1,4 +1,5 @@
 using System;
+using SunShine.CameraRecorder.UI;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -13,6 +14,7 @@ namespace SunShine.CameraRecorder.Demo
         [SerializeField] Camera _camera;
         [SerializeField] DemoSettings _settings;
         [SerializeField] DemoInfo _info;
+        [SerializeField] RecordingGallery _gallery;
         [SerializeField] Button _start;
         [SerializeField] Button _pause;
         [SerializeField] Button _resume;
@@ -45,7 +47,7 @@ namespace SunShine.CameraRecorder.Demo
                 _recorder?.Dispose();
                 _recorder = new CameraRecorder(settings);
                 _recorder.StateChanged += ShowState;
-                _recorder.Completed += _info.ShowFile;
+                _recorder.Completed += _info.ShowRecording;
                 _recorder.Failed += _info.ShowError;
                 _info.Watch(_recorder);
                 _recorder.Start(_camera);
@@ -62,6 +64,12 @@ namespace SunShine.CameraRecorder.Demo
 
         // Completed reports the file. A script can also use: string path = await _recorder.StopAsync();
         public void StopRecording() => _recorder.StopAsync();
+
+        public void OpenGallery()
+        {
+            _gallery.FolderName = _settings.FolderName;
+            _gallery.Open();
+        }
 
         void ShowState(RecorderState state)
         {

@@ -42,6 +42,8 @@ namespace SunShine.CameraRecorder
         FrameClock _clock;
         TaskCompletionSource<string> _completion;
         string _outputPath;
+        string _galleryFolder;
+        bool _savingToGallery;
         bool _recordsCamera;
         bool _userPaused;
         bool _systemPaused;
@@ -87,6 +89,12 @@ namespace SunShine.CameraRecorder
             return backend.MicrophonePermission == BackendPermission.Granted;
         }
 
+        /// <summary>
+        /// Paths of the finished recordings in a folder like RecorderSettings.FolderName, the newest
+        /// first. Files that are still being written are left out.
+        /// </summary>
+        public static string[] FindRecordings(string folderName) => OutputPath.Find(folderName);
+
         public RecorderState State { get; private set; } = RecorderState.Idle;
 
         /// <summary>
@@ -111,6 +119,15 @@ namespace SunShine.CameraRecorder
         /// final when the first frame was captured.
         /// </summary>
         public RecorderCodec ActualCodec { get; private set; }
+
+        /// <summary>
+        /// Where the copy of the last file is, when Completed is raised or StopAsync returns. Null
+        /// without RecorderSettings.SaveToGallery or when the copy failed.
+        /// </summary>
+        public string GalleryPath { get; private set; }
+
+        /// <summary>Why the last file could not be copied to the gallery. Null when it was.</summary>
+        public RecorderException GalleryError { get; private set; }
 
         /// <summary>Frames written to the current or last file.</summary>
         public long CapturedFrames => _framesWritten;
@@ -206,9 +223,11 @@ namespace SunShine.CameraRecorder
         {
             if (State == RecorderState.Disposed) return;
             bool unfinished = _backend != null;
+            string finishedPath = _savingToGallery ? _outputPath : null; // the copy goes on without us
             ReleaseResources();
             State = RecorderState.Disposed;
-            if (unfinished)
+            if (finishedPath != null) _completion.TrySetResult(finishedPath);
+            else if (unfinished)
                 Complete(new RecorderException(RecorderErrorCode.Disposed,
                     "The recorder was disposed before the file was finished. The partial file was deleted."));
         }
@@ -225,6 +244,7 @@ namespace SunShine.CameraRecorder
             if (_useDriver && !Application.isPlaying)
                 throw new RecorderException(RecorderErrorCode.NotSupported, "Recording needs Play mode.");
 
+            string galleryFolder = _settings.SaveToGallery ? OutputPath.CleanFolder(_settings.FolderName) : null;
             BackendConfig config = BuildConfig();
             _outputPath = config.OutputPath;
             try
@@ -253,6 +273,9 @@ namespace SunShine.CameraRecorder
                 throw;
             }
 
+            _galleryFolder = galleryFolder;
+            GalleryPath = null;
+            GalleryError = null;
             _framesWritten = 0;
             _framesDropped = 0;
             _userPaused = false;
@@ -481,7 +504,13 @@ namespace SunShine.CameraRecorder
                         State = RecorderState.Interrupted;
                         ReportState();
                         break;
+                    case BackendState.Completed when IsActive && _galleryFolder != null: // ended by itself
+                        _finalElapsed = LimitedElapsed();
+                        State = RecorderState.Interrupted;
+                        ReportState();
+                        break;
                     case BackendState.Completed:
+                        if (!GalleryIsDone()) break;
                         RecorderState final = State == RecorderState.Stopping
                             ? RecorderState.Stopped
                             : RecorderState.Interrupted;
@@ -508,6 +537,29 @@ namespace SunShine.CameraRecorder
                         break;
                 }
             }
+        }
+
+        /// <summary>Starts the copy at the first call. True when nothing is left to wait for.</summary>
+        bool GalleryIsDone()
+        {
+            if (_galleryFolder == null) return true;
+            string path = null;
+            RecorderException error = null;
+            if ((_backend.Capabilities & RecorderCapabilities.SaveToGallery) == 0)
+                error = new RecorderException(RecorderErrorCode.NotSupported,
+                    $"Saving to the gallery does not work on {Application.platform} yet.");
+            else if (!_savingToGallery)
+            {
+                _backend.SaveToGallery(_outputPath, _galleryFolder);
+                _savingToGallery = true;
+                return false;
+            }
+            else if (!_backend.TryGetSaveResult(out path, out error)) return false;
+
+            GalleryPath = path;
+            GalleryError = error;
+            if (error != null) Debug.LogWarning($"[CameraRecorder] The recording is not in the gallery: {error.Message}");
+            return true;
         }
 
         internal void SetSystemPaused(bool paused)
@@ -628,6 +680,7 @@ namespace SunShine.CameraRecorder
             DetachAudioTap();
             _backend?.Dispose();
             _backend = null;
+            _savingToGallery = false;
             OutputPath.Release(_outputPath);
             _outputPath = null;
             _commands?.Release();

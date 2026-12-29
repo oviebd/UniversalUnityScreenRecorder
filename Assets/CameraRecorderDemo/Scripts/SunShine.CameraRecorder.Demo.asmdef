@@ -1,7 +1,7 @@
 {
   "name": "SunShine.CameraRecorder.Demo",
   "rootNamespace": "SunShine.CameraRecorder.Demo",
-  "references": ["SunShine.CameraRecorder", "UnityEngine.UI", "Unity.InputSystem"],
+  "references": ["SunShine.CameraRecorder", "SunShine.CameraRecorder.UI", "UnityEngine.UI", "Unity.InputSystem"],
   "versionDefines": [
     { "name": "com.unity.inputsystem", "expression": "1.0.0", "define": "SSCR_INPUT_SYSTEM" }
   ],

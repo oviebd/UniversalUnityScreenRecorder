@@ -1,9 +1,11 @@
 // The functions of SSCRApi.h for iOS and macOS, and Unity's plugin hooks.
 // Edit only in Native/Apple, then run build_apple.sh.
+#import "SSCRGallery.h"
 #import "SSCRMicrophone.h"
 #import "SSCRRecorder.h"
 
 #include "SSCRAudioSinks.h"
+#include "SSCRSaves.h"
 
 #if TARGET_OS_OSX
 #import <VideoToolbox/VideoToolbox.h>
@@ -34,6 +36,7 @@ struct Slot {
 const int kSlotCount = 32;
 
 SSCRAudioSinks g_sinks;
+SSCRSaves g_saves;
 
 std::mutex g_mutex;  // guards g_slots, g_recorders and g_nextId
 Slot g_slots[kSlotCount];
@@ -111,19 +114,33 @@ static bool HasHevcHardware() {
     return false;
 }
 
-/// The gallery is not implemented here yet.
 SSCR_EXPORT int SSCR_GetCapabilities() {
     static const bool hevc = HasHevcHardware();
-    return SSCRCapabilityMicrophone | (hevc ? SSCRCapabilityHevc : 0);
+    return SSCRCapabilityMicrophone | SSCRCapabilitySaveToGallery | (hevc ? SSCRCapabilityHevc : 0);
 }
 SSCR_EXPORT int SSCR_GetMicrophonePermission() { return [SSCRMicrophone permission]; }
 SSCR_EXPORT void SSCR_RequestMicrophonePermission() { [SSCRMicrophone requestPermission]; }
+
+SSCR_EXPORT int SSCR_SaveToGallery(const char *path, const char *folder) {
+    @autoreleasepool {
+        int save = g_saves.Begin();
+        [SSCRGallery savePath:@(path) folder:@(folder) onDone:^(SSCRErrorCode error, NSString *text) {
+            g_saves.Finish(save, error, text.UTF8String);
+        }];
+        return save;
+    }
+}
 #else
 /// HEVC, the microphone and the gallery are not implemented here yet.
 SSCR_EXPORT int SSCR_GetCapabilities() { return 0; }
 SSCR_EXPORT int SSCR_GetMicrophonePermission() { return SSCRPermissionDenied; }
 SSCR_EXPORT void SSCR_RequestMicrophonePermission() {}
+SSCR_EXPORT int SSCR_SaveToGallery(const char *, const char *) { return 0; }
 #endif
+
+SSCR_EXPORT int SSCR_GetSaveResult(int save, int *errorCode, char *text, int capacity) {
+    return g_saves.Take(save, errorCode, text, capacity);
+}
 
 SSCR_EXPORT int SSCR_NeedsCollect() { return 0; }
 

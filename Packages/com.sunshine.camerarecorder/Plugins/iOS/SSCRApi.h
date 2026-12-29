@@ -11,7 +11,7 @@
 #define SSCR_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 
-const int32_t SSCR_API_VERSION = 2;
+const int32_t SSCR_API_VERSION = 3;
 
 /// Same values as BackendState in IRecorderBackend.cs.
 enum SSCRState : int32_t {
@@ -36,6 +36,8 @@ enum SSCRErrorCode : int32_t {
     SSCRErrorEncoderSetupFailed = 11,
     SSCRErrorEncodingFailed = 12,
     SSCRErrorMicrophonePermissionDenied = 14,
+    SSCRErrorGalleryPermissionDenied = 15,
+    SSCRErrorSaveToGalleryFailed = 16,
 };
 
 /// Same values as RecorderCodec.cs.
@@ -146,6 +148,15 @@ SSCR_EXPORT void SSCR_GetStatus(int session, SSCRStatus *status);
 
 /// Copies UTF-8 text without a terminator and returns its length in bytes.
 SSCR_EXPORT int SSCR_GetErrorMessage(int session, char *buffer, int capacity);
+
+/// Copies a finished video in the background to where the user looks for videos: the Movies folder on
+/// macOS. Never replaces a file. `folder` is made inside, may be empty and separates with '/'.
+/// Returns a save id, or 0 when this device cannot do it.
+SSCR_EXPORT int SSCR_SaveToGallery(const char *path, const char *folder);
+
+/// Returns -1 while the copy runs. After that it returns the length of `text` and forgets the id.
+/// The UTF-8 text without a terminator is the new place, or the reason when *errorCode is set.
+SSCR_EXPORT int SSCR_GetSaveResult(int save, int *errorCode, char *text, int capacity);
 
 /// The function to pass to CommandBuffer.IssuePluginEvent, with a slot as the event.
 SSCR_EXPORT SSCRRenderEvent SSCR_GetRenderEventFunc();

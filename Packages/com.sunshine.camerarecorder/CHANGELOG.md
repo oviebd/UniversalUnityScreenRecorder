@@ -11,6 +11,9 @@
   `MicrophoneVolume` set the balance, and `RequestMicrophonePermissionAsync` asks the user.
 - macOS: `RecorderSettings.Codec` can be `Hevc`, for smaller files. Devices without it record H.264, and
   `CameraRecorder.ActualCodec` tells which one was used.
+- macOS: `SaveToGallery` copies the finished file to the Movies folder. `CameraRecorder.GalleryPath` and
+  `GalleryError` tell the result.
+- A gallery prefab to watch and delete recordings in the app, and `CameraRecorder.FindRecordings`.
 - `CameraRecorder.Capabilities` tells which optional features work on this device.
 - An example scene, in the Package Manager under Samples.
 - A native plugin that does not match the C# code now gives a `PluginNotLoaded` error that says so.

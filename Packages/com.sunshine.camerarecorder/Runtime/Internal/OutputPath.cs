@@ -40,12 +40,30 @@ namespace SunShine.CameraRecorder
             if (path != null) s_reserved.Remove(path);
         }
 
+        /// <summary>The folder name with '/' between its parts. Empty when there is none.</summary>
+        public static string CleanFolder(string folder)
+        {
+            if (string.IsNullOrEmpty(folder)) return "";
+            string[] parts = folder.Split('/', '\\');
+            foreach (string part in parts) RequireValid(part, nameof(RecorderSettings.FolderName));
+            return string.Join("/", parts);
+        }
+
+        /// <summary>Finished recordings in a folder, the newest first.</summary>
+        public static string[] Find(string folder)
+        {
+            string directory = Path.Combine(Application.persistentDataPath, CleanFolder(folder));
+            if (!Directory.Exists(directory)) return Array.Empty<string>();
+            var files = new List<FileInfo>();
+            foreach (FileInfo file in new DirectoryInfo(directory).GetFiles("*" + Extension))
+                if (!s_reserved.Contains(file.FullName)) files.Add(file);
+            files.Sort((a, b) => b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc));
+            return files.ConvertAll(file => file.FullName).ToArray();
+        }
+
         static string FromNames(string folder, string file)
         {
-            string directory = Application.persistentDataPath;
-            if (!string.IsNullOrEmpty(folder))
-                foreach (string part in folder.Split('/', '\\'))
-                    directory = Path.Combine(directory, RequireValid(part, nameof(RecorderSettings.FolderName)));
+            string directory = Path.Combine(Application.persistentDataPath, CleanFolder(folder));
 
             if (string.IsNullOrEmpty(file))
                 file = $"rec_{DateTime.Now:yyyyMMdd_HHmmss_fff}";

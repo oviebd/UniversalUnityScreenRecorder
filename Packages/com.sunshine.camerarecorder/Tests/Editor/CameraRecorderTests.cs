@@ -59,6 +59,17 @@ namespace SunShine.CameraRecorder.Tests
 
             public BackendStatus GetStatus() => Status;
             public string GetErrorMessage() => "fake error";
+
+            public string SavedPath, SavedFolder, SaveResult;
+            public RecorderException SaveError;
+
+            public void SaveToGallery(string path, string folder) => (SavedPath, SavedFolder) = (path, folder);
+
+            public bool TryGetSaveResult(out string galleryPath, out RecorderException error)
+            {
+                (galleryPath, error) = (SaveResult, SaveError);
+                return SaveResult != null || SaveError != null;
+            }
             public void Dispose() => Disposed = true;
         }
 
@@ -202,6 +213,116 @@ namespace SunShine.CameraRecorder.Tests
             recorder.Poll();
             Assert.AreEqual(RecorderCodec.H264, recorder.ActualCodec);
             LogAssert.NoUnexpectedReceived(); // one warning only
+        }
+
+        CameraRecorder RecordToGallery(string folder = "A\\B")
+        {
+            CameraRecorder recorder = Create(new RecorderSettings
+                { Width = 64, Height = 64, SaveToGallery = true, FolderName = folder });
+            recorder.Start(_source);
+            return recorder;
+        }
+
+        [Test]
+        public void CompletedWaitsForTheGallery()
+        {
+            _capabilities = RecorderCapabilities.SaveToGallery;
+            CameraRecorder recorder = RecordToGallery();
+            string completed = null;
+            recorder.Completed += path => completed = path + " " + recorder.GalleryPath;
+            Task<string> task = recorder.StopAsync();
+            _backend.Status.State = BackendState.Completed;
+            recorder.Poll();
+            recorder.Poll();
+            Assert.AreEqual((_path, "A/B"), (_backend.SavedPath, _backend.SavedFolder));
+            Assert.AreEqual((RecorderState.Stopping, false), (recorder.State, task.IsCompleted));
+            _backend.SaveResult = "/Movies/A/B/Clip.mp4";
+            recorder.Poll();
+            Assert.AreEqual(_path, task.Result);
+            Assert.AreEqual(_path + " /Movies/A/B/Clip.mp4", completed);
+            Assert.IsNull(recorder.GalleryError);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void RecordingIsKeptWithoutTheGallery(bool supported)
+        {
+            _capabilities = supported ? RecorderCapabilities.SaveToGallery : RecorderCapabilities.None;
+            CameraRecorder recorder = RecordToGallery();
+            _backend.SaveError = new RecorderException(RecorderErrorCode.SaveToGalleryFailed, "disk full");
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("not in the gallery"));
+            Task<string> task = recorder.StopAsync();
+            _backend.Status.State = BackendState.Completed;
+            recorder.Poll();
+            recorder.Poll();
+            Assert.AreEqual(_path, task.Result);
+            Assert.AreEqual(RecorderState.Stopped, recorder.State);
+            Assert.IsNull(recorder.GalleryPath);
+            Assert.AreEqual(supported ? RecorderErrorCode.SaveToGalleryFailed : RecorderErrorCode.NotSupported, recorder.GalleryError.Code);
+        }
+
+        [Test]
+        public void DisposeDuringTheCopyKeepsTheFile()
+        {
+            _capabilities = RecorderCapabilities.SaveToGallery;
+            CameraRecorder recorder = RecordToGallery();
+            Task<string> task = recorder.StopAsync();
+            _backend.Status.State = BackendState.Completed;
+            recorder.Poll();
+            recorder.Dispose();
+            Assert.AreEqual(_path, task.Result);
+        }
+
+        [Test]
+        public void InterruptedRecordingAlsoGoesToTheGallery()
+        {
+            _capabilities = RecorderCapabilities.SaveToGallery;
+            CameraRecorder recorder = RecordToGallery();
+            _backend.Status.State = BackendState.Completed;
+            recorder.Poll();
+            Assert.AreEqual(RecorderState.Interrupted, recorder.State);
+            recorder.Poll();
+            _backend.SaveResult = "copy";
+            recorder.Poll();
+            Assert.AreEqual((RecorderState.Interrupted, "copy"), (recorder.State, recorder.GalleryPath));
+            Assert.AreEqual(_path, recorder.StopAsync().Result);
+        }
+
+        [Test]
+        public void GalleryFolderIsChecked()
+        {
+            Create(new RecorderSettings { SaveToGallery = true, FolderName = "../Other" });
+            Assert.AreEqual(RecorderErrorCode.OutputPathInvalid, CodeOf(() => _recorder.Start(_source)));
+        }
+
+        [Test]
+        public void FindsFinishedRecordingsNewestFirst()
+        {
+            string folder = "Tests/" + Guid.NewGuid();
+            Assert.IsEmpty(CameraRecorder.FindRecordings(folder));
+            string directory = Path.Combine(Application.persistentDataPath, folder);
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string Make(string name, int age)
+                {
+                    string path = Path.Combine(directory, name);
+                    File.WriteAllText(path, "");
+                    File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-age));
+                    return new FileInfo(path).FullName;
+                }
+                string old = Make("a.mp4", 2), young = Make("b.mp4", 1);
+                Make("c.txt", 0);
+                var running = new RecorderSettings { Width = 64, Height = 64, OutputPath = Path.Combine(directory, "running.mp4") };
+                Create(running).Start(_source);
+                Make("running.mp4", 0);
+                CollectionAssert.AreEqual(new[] { young, old }, CameraRecorder.FindRecordings(folder));
+            }
+            finally
+            {
+                _recorder.Dispose();
+                Directory.Delete(directory, true);
+            }
         }
 
         [Test]

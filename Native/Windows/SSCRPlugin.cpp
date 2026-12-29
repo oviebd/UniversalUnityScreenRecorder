@@ -82,6 +82,13 @@ SSCR_EXPORT int SSCR_GetCapabilities() { return 0; }
 SSCR_EXPORT int SSCR_GetMicrophonePermission() { return SSCRPermissionDenied; }
 SSCR_EXPORT void SSCR_RequestMicrophonePermission() {}
 
+// The gallery is not implemented here yet.
+SSCR_EXPORT int SSCR_SaveToGallery(const char *, const char *) { return 0; }
+SSCR_EXPORT int SSCR_GetSaveResult(int, int *errorCode, char *, int) {
+    *errorCode = SSCRErrorNotSupported;
+    return 0;
+}
+
 SSCR_EXPORT int SSCR_NeedsCollect() { return 0; }
 
 SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *texture, int *errorCode) {

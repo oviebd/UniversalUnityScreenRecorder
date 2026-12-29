@@ -5,6 +5,10 @@
   "description": "Records a Camera or RenderTexture to MP4 at runtime.",
   "unity": "2022.3",
   "author": { "name": "SunShine" },
+  "dependencies": {
+    "com.unity.modules.audio": "1.0.0",
+    "com.unity.modules.video": "1.0.0"
+  },
   "samples": [
     {
       "displayName": "Demo",

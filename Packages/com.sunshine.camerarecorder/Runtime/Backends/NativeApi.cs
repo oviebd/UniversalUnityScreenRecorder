@@ -10,7 +10,7 @@ namespace SunShine.CameraRecorder
     /// </summary>
     internal static class NativeApi
     {
-        public const int Version = 2;
+        public const int Version = 3;
 
         // Answers of SSCR_BeginFrame that are not a slot.
         public const int FrameDropped = -1;
@@ -68,6 +68,8 @@ namespace SunShine.CameraRecorder
         [DllImport(Library)] public static extern int SSCR_NeedsCollect();
         [DllImport(Library)] public static extern void SSCR_GetStatus(int session, out Status status);
         [DllImport(Library)] public static extern int SSCR_GetErrorMessage(int session, byte[] buffer, int capacity);
+        [DllImport(Library)] public static extern int SSCR_SaveToGallery(byte[] pathUtf8, byte[] folderUtf8);
+        [DllImport(Library)] public static extern int SSCR_GetSaveResult(int save, out int errorCode, byte[] textUtf8, int capacity);
         [DllImport(Library)] public static extern IntPtr SSCR_GetRenderEventFunc();
 
         /// <summary>

@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace SunShine.CameraRecorder.UI
@@ -41,10 +40,7 @@ namespace SunShine.CameraRecorder.UI
 
         void OnDisable() => _recorder.OnStateChanged.RemoveListener(ShowState);
 
-        void Start()
-        {
-            if (EventSystem.current == null) CreateEventSystem();
-        }
+        void Start() => EventSystemCreator.CreateIfMissing();
 
         void Update()
         {
@@ -79,16 +75,5 @@ namespace SunShine.CameraRecorder.UI
         }
 
         static bool IsActive(RecorderState state) => state == RecorderState.Recording || state == RecorderState.Paused;
-
-        /// <summary>Buttons need an EventSystem. Scenes with other UI already have one.</summary>
-        static void CreateEventSystem()
-        {
-            var events = new GameObject("Event System", typeof(EventSystem));
-#if SSCR_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
-            events.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
-#else
-            events.AddComponent<StandaloneInputModule>();
-#endif
-        }
     }
 }

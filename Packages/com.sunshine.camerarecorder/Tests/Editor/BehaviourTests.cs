@@ -8,7 +8,7 @@ namespace SunShine.CameraRecorder.Tests
 {
     public class BehaviourTests
     {
-        const string Prefab = "Packages/com.sunshine.camerarecorder/Prefabs/Camera Recorder.prefab";
+        const string Prefabs = "Packages/com.sunshine.camerarecorder/Prefabs/";
 
         GameObject _host;
 
@@ -66,16 +66,28 @@ namespace SunShine.CameraRecorder.Tests
             Assert.AreEqual(RecorderState.Idle, recorder.State);
         }
 
-        [Test]
-        public void PrefabIsComplete()
+        [TestCase("Camera Recorder", typeof(CameraRecorderBehaviour))]
+        [TestCase("Recording Gallery", typeof(RecordingGallery))]
+        public void PrefabIsComplete(string name, System.Type main)
         {
-            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(Prefab);
-            Assert.IsNotNull(prefab.GetComponent<CameraRecorderBehaviour>());
-            var button = new SerializedObject(prefab.GetComponentInChildren<RecordButton>(true));
-            SerializedProperty property = button.GetIterator();
-            while (property.NextVisible(true))
-                if (property.propertyType == SerializedPropertyType.ObjectReference)
-                    Assert.IsNotNull(property.objectReferenceValue, property.name);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(Prefabs + name + ".prefab");
+            Assert.IsNotNull(prefab.GetComponent(main));
+            foreach (MonoBehaviour script in prefab.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (script.GetType().Assembly != typeof(RecordButton).Assembly) continue;
+                SerializedProperty property = new SerializedObject(script).GetIterator();
+                while (property.NextVisible(true))
+                    if (property.propertyType == SerializedPropertyType.ObjectReference && property.name[0] == '_') // ours
+                        Assert.IsNotNull(property.objectReferenceValue, $"{script.name}: {property.name}");
+            }
+        }
+
+        [Test]
+        public void MenuAddsAGallery()
+        {
+            Assert.IsTrue(EditorApplication.ExecuteMenuItem("GameObject/Camera Recorder/Gallery"));
+            _host = Selection.activeGameObject;
+            Assert.IsNotNull(_host.GetComponent<RecordingGallery>());
         }
 
         [TestCase("Recorder with Button")]

@@ -89,6 +89,34 @@ Debug.Log(recorder.ActualCodec);         // what the file really has
   files stay about the same size or become slightly larger.
 - Keep H.264 for videos that players share: some browsers, older devices and Windows PCs cannot play HEVC.
 
+## Save to the gallery
+
+macOS only so far. The file is also copied to the user's Movies folder, into a folder named like `FolderName`.
+
+```csharp
+settings.SaveToGallery = true;
+// ...
+string path = await recorder.StopAsync();   // the app's own file, always
+Debug.Log(recorder.GalleryPath);            // the copy, or null
+Debug.Log(recorder.GalleryError);           // why there is no copy, or null
+```
+
+- `StopAsync` and `Completed` wait for the copy, so both paths are known then.
+- If the copy fails, or the platform cannot do it, a warning is logged and the recording is kept.
+- An existing file is never replaced. The copy gets a number instead.
+- A Mac app with the App Sandbox needs the entitlement `com.apple.security.assets.movies.read-write`.
+
+## Gallery in the app
+
+**GameObject > Camera Recorder > Gallery** adds a window that lists the app's recordings with a picture of
+each. Players can watch, pause and delete them. Call `Open` of `RecordingGallery` from a button, and set
+`FolderName` to the folder of your recordings. You can change the prefab to match your game.
+
+- Deleting removes the app's own file. The copy in the Movies folder stays.
+- For your own window use `CameraRecorder.FindRecordings(folderName)`, which returns the finished files.
+- The videos' sound goes straight to the speakers, so a recording that runs meanwhile does not contain it.
+- The pictures and the player use Unity's `VideoPlayer`.
+
 ## Settings
 
 `RecorderSettings.FromQuality(RecorderQuality.High)` fills in the size, frame rate and bitrates. Pass a
@@ -158,7 +186,7 @@ They are raised on the main thread. `Start` throws its own errors, and `Dispose`
   between the two renders and can look different while recording.
 - Android videos are marked as BT.601, because phone encoders convert colors that way. Players that
   ignore the mark and assume BT.709 show strong colors slightly wrong.
-- On Android, files are in the app's own folder. The Gallery does not show them.
+- On Android, files are in the app's own folder. The phone's Gallery does not show them.
 - On Windows, sound is encoded at 96, 128, 160 or 192 kbit/s. Other values use the nearest one.
 - 32-bit Windows and Windows on ARM are not supported.
 - Quitting the app during a recording can leave an unplayable partial file.

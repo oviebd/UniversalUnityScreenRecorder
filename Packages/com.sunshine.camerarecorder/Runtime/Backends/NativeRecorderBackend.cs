@@ -17,6 +17,7 @@ namespace SunShine.CameraRecorder
         int _slot = -1;
         volatile int _audioSink;
         IntPtr _renderEvent;
+        int _save;
 
         /// <summary>Changes values that the platform's encoders do not accept.</summary>
         static partial void AdjustConfig(ref NativeApi.Config config);
@@ -60,7 +61,7 @@ namespace SunShine.CameraRecorder
             // Can sync with the render thread, so it is called once per recording.
             IntPtr texture = source.GetNativeTexturePtr();
             _renderEvent = NativeApi.SSCR_GetRenderEventFunc();
-            _session = NativeApi.SSCR_Create(ref native, Encoding.UTF8.GetBytes(config.OutputPath + "\0"), texture, out int error);
+            _session = NativeApi.SSCR_Create(ref native, ToUtf8(config.OutputPath), texture, out int error);
             if (_session == 0)
                 throw new RecorderException((RecorderErrorCode)error,
                     "The native recorder rejected the settings or the source texture.");
@@ -124,6 +125,22 @@ namespace SunShine.CameraRecorder
             return Encoding.UTF8.GetString(buffer, 0, length);
         }
 
+        public void SaveToGallery(string path, string folder) =>
+            _save = NativeApi.SSCR_SaveToGallery(ToUtf8(path), ToUtf8(folder));
+
+        public bool TryGetSaveResult(out string galleryPath, out RecorderException error)
+        {
+            galleryPath = null;
+            error = null;
+            var buffer = new byte[4096];
+            int length = NativeApi.SSCR_GetSaveResult(_save, out int code, buffer, buffer.Length);
+            if (length < 0) return false;
+            string text = Encoding.UTF8.GetString(buffer, 0, length);
+            if (code == 0) galleryPath = text;
+            else error = new RecorderException((RecorderErrorCode)code, text);
+            return true;
+        }
+
         /// <summary>Cancels an unfinished recording and deletes its partial file.</summary>
         public void Dispose()
         {
@@ -134,6 +151,8 @@ namespace SunShine.CameraRecorder
             _session = 0;
             OnReleased();
         }
+
+        static byte[] ToUtf8(string text) => Encoding.UTF8.GetBytes(text + "\0");
 
         static long ToNanoseconds(double seconds) => (long)(seconds * 1e9);
     }
