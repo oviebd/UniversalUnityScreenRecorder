@@ -1,4 +1,4 @@
-// C functions called from NativeRecorderBackend.cs. Same functions as Native/Apple/SSCRPlugin.mm.
+// The functions of SSCRApi.h for Android, and Unity's plugin hooks.
 #include "SSCRRecorder.h"
 
 #include "SSCRAudioSinks.h"
@@ -11,8 +11,6 @@
 
 #include <algorithm>
 #include <unordered_map>
-
-#define SSCR_EXPORT extern "C" __attribute__((visibility("default")))
 
 namespace {
 
@@ -97,17 +95,24 @@ extern "C" void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginUnload() {
 
 SSCR_EXPORT void SSCR_RegisterPlugin() {}
 
-/// 1 when OpenGL ES can be used, 2 when Unity's Vulkan device can.
 SSCR_EXPORT int SSCR_IsReady() { return SSCRVulkanIsOpen() ? 2 : 1; }
 
-/// Not zero while the collect event has something left to free.
 SSCR_EXPORT int SSCR_NeedsCollect() {
     std::lock_guard<std::mutex> lock(g_mutex);
     return !g_released.empty();
 }
 
-/// Returns a session id, or 0 with *errorCode set.
+SSCR_EXPORT int SSCR_GetApiVersion() { return SSCR_API_VERSION; }
+
+/// HEVC, the microphone and the gallery are not implemented here yet.
+SSCR_EXPORT int SSCR_GetCapabilities() { return 0; }
+
 SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *texture, int *errorCode) {
+    SSCRErrorCode problem = SSCRCheckConfig(*config, SSCR_GetCapabilities());
+    if (problem != SSCRErrorNone) {
+        *errorCode = problem;
+        return 0;
+    }
     if (!texture) {
         *errorCode = SSCRErrorUnsupportedTexture;
         return 0;
@@ -132,7 +137,6 @@ SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *te
     return session;
 }
 
-/// Returns a slot to pass to the render event, or a negative SSCRFrameRequest.
 SSCR_EXPORT int SSCR_BeginFrame(int session, int64_t timestampNs) {
     auto recorder = Find(session);
     if (!recorder) return SSCRFrameClosed;
@@ -163,19 +167,16 @@ SSCR_EXPORT void SSCR_SetClock(int session, int64_t elapsedNs, int running) {
     if (auto recorder = Find(session)) recorder->SetClock(elapsedNs, running != 0);
 }
 
-/// Returns the handle for SSCR_WriteAudio, or 0 when the session records no audio.
 SSCR_EXPORT int SSCR_GetAudioSink(int session) {
     std::lock_guard<std::mutex> lock(g_mutex);
     auto it = g_sinkOfSession.find(session);
     return it == g_sinkOfSession.end() ? 0 : it->second;
 }
 
-/// Audio thread. Does not lock, wait or allocate. A handle that is no longer valid does nothing.
 SSCR_EXPORT void SSCR_WriteAudio(int handle, const float *data, int frames, int channels, int sampleRate) {
     g_sinks.Write(handle, data, frames, channels, sampleRate, SSCRHostNow());
 }
 
-/// Forgets the session. Cancels it first if the file is not complete.
 SSCR_EXPORT void SSCR_Release(int session) {
     std::shared_ptr<SSCRRecorder> recorder;
     int sink = 0;
@@ -201,7 +202,6 @@ SSCR_EXPORT void SSCR_GetStatus(int session, SSCRStatus *status) {
     *status = recorder ? recorder->Status() : SSCRStatus{};
 }
 
-/// Copies UTF-8 text without a terminator and returns its length in bytes.
 SSCR_EXPORT int SSCR_GetErrorMessage(int session, char *buffer, int capacity) {
     auto recorder = Find(session);
     std::string message = recorder ? recorder->ErrorMessage() : "";
@@ -210,4 +210,4 @@ SSCR_EXPORT int SSCR_GetErrorMessage(int session, char *buffer, int capacity) {
     return length;
 }
 
-SSCR_EXPORT void (*SSCR_GetRenderEventFunc())(int) { return &OnRenderEvent; }
+SSCR_EXPORT SSCRRenderEvent SSCR_GetRenderEventFunc() { return &OnRenderEvent; }

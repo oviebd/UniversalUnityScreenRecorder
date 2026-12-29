@@ -24,6 +24,7 @@ namespace SunShine.CameraRecorder.Tests
             public int AudioCalls;
 
             public double AppPausedAt = -1;
+            public BackendCapabilities Capabilities => BackendCapabilities.None;
             public GraphicsFormat SourceFormat(bool linear) => GraphicsFormat.R8G8B8A8_UNorm;
             public void AppPaused(double elapsed) => AppPausedAt = elapsed;
 

@@ -332,7 +332,7 @@ void SSCRRecorder::Cancel() {
 
 SSCRStatus SSCRRecorder::Status() {
     std::lock_guard<std::mutex> lock(_mutex);
-    return {_state,  _state == SSCRStateFailed ? _problemCode : SSCRErrorNone,
+    return {_state,  _state == SSCRStateFailed ? _problemCode : SSCRErrorNone, SSCRCodecH264,
             _written, _dropped, _audioWritten, _audioLost, _audioSilent};
 }
 

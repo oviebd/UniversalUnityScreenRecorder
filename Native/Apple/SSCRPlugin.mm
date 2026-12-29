@@ -1,5 +1,5 @@
-// C functions called from AppleRecorderBackend.cs, and Unity's plugin hooks.
-// Shared by iOS and macOS. Edit only in Native/Apple, then run build_apple.sh.
+// The functions of SSCRApi.h for iOS and macOS, and Unity's plugin hooks.
+// Edit only in Native/Apple, then run build_apple.sh.
 #import "SSCRRecorder.h"
 
 #include "SSCRAudioSinks.h"
@@ -16,8 +16,6 @@
 #if !__has_feature(objc_arc)
 #error SSCRPlugin.mm must be compiled with -fobjc-arc
 #endif
-
-#define SSCR_EXPORT extern "C" __attribute__((visibility("default")))
 
 namespace {
 
@@ -93,8 +91,19 @@ SSCR_EXPORT void SSCR_RegisterPlugin() {}
 
 SSCR_EXPORT int SSCR_IsReady() { return g_metal != nullptr; }
 
-/// Returns a session id, or 0 with *errorCode set.
+SSCR_EXPORT int SSCR_GetApiVersion() { return SSCR_API_VERSION; }
+
+/// HEVC, the microphone and the gallery are not implemented here yet.
+SSCR_EXPORT int SSCR_GetCapabilities() { return 0; }
+
+SSCR_EXPORT int SSCR_NeedsCollect() { return 0; }
+
 SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *texturePtr, int *errorCode) {
+    SSCRErrorCode problem = SSCRCheckConfig(*config, SSCR_GetCapabilities());
+    if (problem != SSCRErrorNone) {
+        *errorCode = problem;
+        return 0;
+    }
     @autoreleasepool {
         id<MTLTexture> texture = (__bridge id<MTLTexture>)texturePtr;
         BOOL usable = texture && (int)texture.width == config->width && (int)texture.height == config->height &&
@@ -124,7 +133,6 @@ SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *te
     }
 }
 
-/// Returns a slot to pass to the render event, or a negative SSCRFrameRequest.
 SSCR_EXPORT int SSCR_BeginFrame(int session, int64_t timestampNs) {
     SSCRRecorder *recorder = Find(session);
     if (!recorder) return SSCRFrameClosed;
@@ -150,19 +158,16 @@ SSCR_EXPORT void SSCR_SetClock(int session, int64_t elapsedNs, int running) {
     [Find(session) setClock:elapsedNs running:running != 0];
 }
 
-/// Returns the handle for SSCR_WriteAudio, or 0 when the session records no audio.
 SSCR_EXPORT int SSCR_GetAudioSink(int session) {
     std::lock_guard<std::mutex> lock(g_mutex);
     auto it = g_sinkOfSession.find(session);
     return it == g_sinkOfSession.end() ? 0 : it->second;
 }
 
-/// Audio thread. Does not lock, wait or allocate. A handle that is no longer valid does nothing.
 SSCR_EXPORT void SSCR_WriteAudio(int handle, const float *data, int frames, int channels, int sampleRate) {
     g_sinks.Write(handle, data, frames, channels, sampleRate, (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
 }
 
-/// Forgets the session. Cancels it first if the file is not complete.
 SSCR_EXPORT void SSCR_Release(int session) {
     SSCRRecorder *recorder;
     int sink = 0;
@@ -184,10 +189,9 @@ SSCR_EXPORT void SSCR_Release(int session) {
 
 SSCR_EXPORT void SSCR_GetStatus(int session, SSCRStatus *status) {
     SSCRRecorder *recorder = Find(session);
-    *status = recorder ? [recorder status] : (SSCRStatus){SSCRStateNone, SSCRErrorNone, 0, 0, 0, 0, 0};
+    *status = recorder ? [recorder status] : SSCRStatus{};
 }
 
-/// Copies UTF-8 text without a terminator and returns its length in bytes.
 SSCR_EXPORT int SSCR_GetErrorMessage(int session, char *buffer, int capacity) {
     @autoreleasepool {
         NSUInteger used = 0;
@@ -203,4 +207,4 @@ SSCR_EXPORT int SSCR_GetErrorMessage(int session, char *buffer, int capacity) {
     }
 }
 
-SSCR_EXPORT UnityRenderingEvent SSCR_GetRenderEventFunc() { return &OnRenderEvent; }
+SSCR_EXPORT SSCRRenderEvent SSCR_GetRenderEventFunc() { return &OnRenderEvent; }

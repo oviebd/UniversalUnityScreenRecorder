@@ -2,7 +2,7 @@ using System;
 
 namespace SunShine.CameraRecorder
 {
-    /// <summary>Values are shared with Native/Apple/SSCRRecorder.h. Keep both in sync.</summary>
+    /// <summary>Why a recording failed. SSCRApi.h uses the same values.</summary>
     public enum RecorderErrorCode
     {
         Unknown = 1,

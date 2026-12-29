@@ -1,6 +1,7 @@
 # Changelog
 
 ## [0.4.0] - Unreleased
+- A native plugin that does not match the C# code now gives a `PluginNotLoaded` error that says so.
 - Experimental: record on 64-bit Windows 10 or newer with Direct3D 11. Tested on one PC, with an NVIDIA card.
 
 ## [0.3.0] - Unreleased

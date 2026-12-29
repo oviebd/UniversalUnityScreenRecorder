@@ -229,6 +229,8 @@ namespace SunShine.CameraRecorder
                 RecordAudio = _settings.RecordAudio,
                 AudioBitrate = _settings.AudioBitrate,
                 AudioSampleRate = sampleRate,
+                GameVolume = 1,
+                MicrophoneVolume = 1,
                 OutputPath = ResolveOutputPath(_settings.OutputPath)
             };
         }

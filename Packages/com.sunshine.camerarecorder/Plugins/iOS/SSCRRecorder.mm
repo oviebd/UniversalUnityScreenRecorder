@@ -646,7 +646,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
 
 - (SSCRStatus)status {
     std::lock_guard<std::mutex> lock(_mutex);
-    return (SSCRStatus){_state, _errorCode, _written, _dropped, _audioWritten, _audioLost, _audioSilent};
+    return (SSCRStatus){_state, _errorCode, SSCRCodecH264, _written, _dropped, _audioWritten, _audioLost, _audioSilent};
 }
 
 - (NSString *)errorMessage {

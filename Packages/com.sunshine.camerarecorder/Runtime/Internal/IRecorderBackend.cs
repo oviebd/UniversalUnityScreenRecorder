@@ -5,6 +5,7 @@ using UnityEngine.Rendering;
 
 namespace SunShine.CameraRecorder
 {
+    /// <summary>Same values as SSCRState in SSCRApi.h.</summary>
     internal enum BackendState
     {
         None = 0,
@@ -26,10 +27,29 @@ namespace SunShine.CameraRecorder
         Closed
     }
 
+    /// <summary>Same values as SSCRCodec in SSCRApi.h.</summary>
+    internal enum VideoCodec
+    {
+        H264 = 0,
+        Hevc = 1
+    }
+
+    /// <summary>What this device can do beyond H.264 and the game's sound. Same bits as SSCRCapability in SSCRApi.h.</summary>
+    [Flags]
+    internal enum BackendCapabilities
+    {
+        None = 0,
+        Hevc = 1,
+        Microphone = 2,
+        SaveToGallery = 4
+    }
+
     internal struct BackendStatus
     {
         public BackendState State;
         public RecorderErrorCode ErrorCode;
+        /// <summary>The codec that the file really has.</summary>
+        public VideoCodec VideoCodec;
         public long FramesWritten;
         public long FramesDropped;
         public long AudioFramesWritten;
@@ -44,9 +64,15 @@ namespace SunShine.CameraRecorder
         public int Height;
         public int FrameRate;
         public int VideoBitrate;
+        public VideoCodec VideoCodec;
+        /// <summary>The game's sound.</summary>
         public bool RecordAudio;
+        public bool RecordMicrophone;
         public int AudioBitrate;
         public int AudioSampleRate;
+        /// <summary>1 leaves the sound as it is.</summary>
+        public float GameVolume;
+        public float MicrophoneVolume;
         public string OutputPath;
     }
 
@@ -57,6 +83,9 @@ namespace SunShine.CameraRecorder
     /// </summary>
     internal interface IRecorderBackend : IDisposable
     {
+        /// <summary>Valid before Start.</summary>
+        BackendCapabilities Capabilities { get; }
+
         /// <summary>Format of the texture passed to Start. Valid before Start.</summary>
         GraphicsFormat SourceFormat(bool linear);
 

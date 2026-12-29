@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include "SSCRApi.h"
+
 class SSCRAudioRing;
 class SSCRAudioTimeline;
 
@@ -50,54 +52,6 @@ public:
 
 private:
     T *_object = nullptr;
-};
-
-// Same values as BackendState in IRecorderBackend.cs.
-enum SSCRState : int32_t {
-    SSCRStateNone = 0,
-    SSCRStateStarting = 1,
-    SSCRStateRecording = 2,
-    SSCRStateFinishing = 3,
-    SSCRStateCompleted = 4,
-    SSCRStateFailed = 5,
-    SSCRStateCancelled = 6,
-};
-
-// Same values as RecorderErrorCode in RecorderException.cs.
-enum SSCRErrorCode : int32_t {
-    SSCRErrorNone = 0,
-    SSCRErrorUnknown = 1,
-    SSCRErrorNoFrames = 6,
-    SSCRErrorPluginNotLoaded = 9,
-    SSCRErrorUnsupportedTexture = 10,
-    SSCRErrorEncoderSetupFailed = 11,
-    SSCRErrorEncodingFailed = 12,
-};
-
-struct SSCRConfig {
-    int32_t width;
-    int32_t height;
-    int32_t frameRate;
-    int32_t videoBitrate;
-    int32_t recordAudio;
-    int32_t audioBitrate;
-    int32_t audioSampleRate;
-};
-
-struct SSCRStatus {
-    int32_t state;
-    int32_t errorCode;
-    int64_t framesWritten;
-    int64_t framesDropped;
-    int64_t audioFramesWritten;
-    int64_t audioFramesLost;
-    int64_t audioFramesSilent;
-};
-
-enum SSCRFrameRequest : int32_t {
-    SSCRFrameDropped = -1,
-    SSCRFrameNotReady = -2,
-    SSCRFrameClosed = -3,
 };
 
 int64_t SSCRHostNow();
