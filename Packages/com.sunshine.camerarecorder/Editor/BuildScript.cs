@@ -196,7 +196,7 @@ namespace SunShine.CameraRecorder.Editor
                 importer.SetCompatibleWithPlatform(BuildTarget.StandaloneWindows64, true);
                 importer.SetPlatformData(BuildTarget.StandaloneWindows64, "CPU", "x86_64");
             });
-            foreach (string file in new[] { "SSCRApi.h", "SSCRAudioMixer.h", "SSCRAudioRing.h", "SSCRAudioSinks.h", "SSCRAudioTimeline.h", "SSCRMicrophone.h", "SSCRMicrophone.mm", "SSCRRecorder.h", "SSCRRecorder.mm", "SSCRPlugin.mm" })
+            foreach (string file in new[] { "SSCRApi.h", "SSCRAudioMixer.h", "SSCRAudioRing.h", "SSCRAudioSinks.h", "SSCRAudioTimeline.h", "SSCRGallery.h", "SSCRGallery.mm", "SSCRSaves.h", "SSCRMicrophone.h", "SSCRMicrophone.mm", "SSCRRecorder.h", "SSCRRecorder.mm", "SSCRPlugin.mm" })
             {
                 Configure("iOS/" + file, importer =>
                 {

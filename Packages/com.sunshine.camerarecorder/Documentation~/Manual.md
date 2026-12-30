@@ -436,4 +436,5 @@ The recorder writes its messages to Unity's log. They start with `[CameraRecorde
 - Audio Sources with Bypass Listener Effects, FMOD and Wwise are not recorded.
 - HDRP and Direct3D 12 are not supported.
 - The recorder does not work with `-batchmode`.
+- At the start, the first picture stands still while the encoder opens: usually less than half a second in the first recording after the app started, and less than a tenth in later ones. Sound and timing are right.
 - Quitting the app during a recording can leave a file that cannot be opened.

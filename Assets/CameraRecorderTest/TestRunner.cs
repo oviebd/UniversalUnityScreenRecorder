@@ -12,7 +12,8 @@ namespace SunShine.CameraRecorder.TestApp
     /// <summary>
     /// Command line: -sscr-record SECONDS [-sscr-out FILE], -sscr-cycles COUNT, -sscr-misuse.
     /// -sscr-audio records sound, -sscr-tone plays a steady tone instead of beeps,
-    /// -sscr-pause AT,LENGTH pauses once, -sscr-scenario NAME changes the audio setup (see Scenario).
+    /// -sscr-pause AT,LENGTH[,AT,LENGTH...] pauses, -sscr-mic adds the microphone at volume 0,
+    /// -sscr-hide AT,LENGTH hides the app on macOS (with -sscr-no-background the game stops meanwhile), -sscr-scenario NAME changes the audio setup (see Scenario).
     /// -sscr-idle makes the cycles wait instead of recording, to compare the memory.
     /// -sscr-size WIDTH,HEIGHT changes the video size, -sscr-hevc the codec.
     /// On Android the same options go into one intent extra: adb shell am start ... -e sscr "OPTIONS".
@@ -25,6 +26,7 @@ namespace SunShine.CameraRecorder.TestApp
         {
             public string path;
             public double realSeconds;
+            public double elapsed;
             public double startCallMs;
             public double worstFrameMs;
             public long captured;
@@ -83,6 +85,11 @@ namespace SunShine.CameraRecorder.TestApp
         public RecorderSettings Settings(string path)
         {
             var settings = new RecorderSettings { OutputPath = path, RecordAudio = _audio };
+            if (HasFlag("-sscr-mic")) // opened and mixed, but silent, so that the beeps can be measured
+            {
+                settings.RecordMicrophone = true;
+                settings.MicrophoneVolume = 0;
+            }
             if (HasFlag("-sscr-hevc")) settings.Codec = RecorderCodec.Hevc;
             string[] size = Option("-sscr-size")?.Split(',');
             if (size == null) return settings;
@@ -129,8 +136,19 @@ namespace SunShine.CameraRecorder.TestApp
             using var recorder = new CameraRecorder(Settings(path));
             string scenario = Option("-sscr-scenario");
             string[] pause = Option("-sscr-pause")?.Split(',');
-            double pauseAt = pause == null ? double.MaxValue : double.Parse(pause[0]);
-            double pauseLength = pause == null ? 0 : double.Parse(pause[1]);
+            int nextPause = 0;
+            double pauseAt = double.MaxValue, pauseLength = 0, allPauses = 0;
+            void PlanPause()
+            {
+                bool more = pause != null && nextPause + 1 < pause.Length;
+                pauseAt = more ? double.Parse(pause[nextPause]) : double.MaxValue;
+                pauseLength = more ? double.Parse(pause[nextPause + 1]) : 0;
+                allPauses += pauseLength;
+                nextPause += 2;
+            }
+            PlanPause();
+            string[] hide = Option("-sscr-hide")?.Split(',');
+            double nextMemory = 0;
             bool paused = false;
             int step = 0;
             Scenario(scenario, 0);
@@ -149,6 +167,17 @@ namespace SunShine.CameraRecorder.TestApp
                 last = now;
 
                 if (step < 1 && now >= 3 || step == 1 && now >= 5) Scenario(scenario, ++step);
+                if (now >= nextMemory && seconds > 60)
+                {
+                    nextMemory += 30;
+                    Debug.Log($"SSCR_MEMORY: {now:0} s, footprint {FootprintMegabytes():0.0} MB, managed {GC.GetTotalMemory(false) / 1048576.0:0.0} MB, dropped {recorder.DroppedFrames}");
+                }
+                if (hide != null && now >= double.Parse(hide[0]))
+                {
+                    HideApp(double.Parse(hide[1]));
+                    Application.runInBackground = !HasFlag("-sscr-no-background"); // later, or a test started behind other windows never begins
+                    hide = null;
+                }
                 if (!paused && now >= pauseAt && now < pauseAt + pauseLength)
                 {
                     recorder.Pause();
@@ -158,10 +187,11 @@ namespace SunShine.CameraRecorder.TestApp
                 {
                     recorder.Resume();
                     paused = false;
-                    pauseAt = double.MaxValue;
+                    PlanPause();
                 }
             }
 
+            double elapsed = recorder.ElapsedSeconds;
             Task<string> stop = recorder.StopAsync();
             double real = clock.Elapsed.TotalSeconds;
             string output = await stop;
@@ -169,7 +199,8 @@ namespace SunShine.CameraRecorder.TestApp
             Debug.Log("SSCR_RESULT: " + JsonUtility.ToJson(new RecordResult
             {
                 path = output,
-                realSeconds = real - pauseLength - startMs / 1000, // the recorder's clock starts at the end of Start
+                realSeconds = real - allPauses - startMs / 1000, // the recorder's clock starts at the end of Start
+                elapsed = elapsed,
                 audioFrames = recorder.AudioFramesWritten,
                 audioLost = recorder.AudioFramesLost,
                 audioSilent = recorder.AudioFramesSilent,
@@ -338,6 +369,28 @@ namespace SunShine.CameraRecorder.TestApp
 
 #if !UNITY_STANDALONE_WIN || UNITY_EDITOR
         static long HandleCount() => 0; // measured only on Windows
+#endif
+
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+        const string ObjC = "/usr/lib/libobjc.A.dylib";
+        [DllImport(ObjC)] static extern IntPtr objc_getClass(string name);
+        [DllImport(ObjC)] static extern IntPtr sel_registerName(string name);
+        [DllImport(ObjC)] static extern IntPtr objc_msgSend(IntPtr target, IntPtr selector);
+        [DllImport(ObjC)] static extern void objc_msgSend(IntPtr target, IntPtr selector, IntPtr argument);
+        [DllImport(ObjC)] static extern void objc_msgSend(IntPtr target, IntPtr selector, IntPtr action, IntPtr argument, double delay);
+
+        /// <summary>Hides the app as Command-H does, and shows it again even if the game stands still.</summary>
+        static void HideApp(double seconds)
+        {
+            IntPtr app = objc_msgSend(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+            objc_msgSend(app, sel_registerName("hide:"), IntPtr.Zero);
+            objc_msgSend(app, sel_registerName("performSelector:withObject:afterDelay:"), sel_registerName("unhide:"), IntPtr.Zero, seconds);
+        }
+
+        void OnApplicationFocus(bool focus) => Debug.Log($"SSCR_FOCUS: {focus} at {Time.realtimeSinceStartup:0.00}");
+        void OnApplicationPause(bool paused) => Debug.Log($"SSCR_APP_PAUSE: {paused} at {Time.realtimeSinceStartup:0.00}");
+#else
+        static void HideApp(double seconds) => throw new PlatformNotSupportedException("-sscr-hide works on macOS only.");
 #endif
 
         static string Option(string name)

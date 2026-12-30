@@ -60,8 +60,9 @@ def main():
     # Apple's players show HEVC only with this tag.
     if args.codec == "hevc": check(stream["codec_tag_string"] == "hvc1", f"tag {stream['codec_tag_string']}")
     check(f"{stream['width']}x{stream['height']}" == args.size, f"size {stream['width']}x{stream['height']}")
-    numerator, denominator = map(int, stream["avg_frame_rate"].split("/"))
-    average = numerator / denominator
+    # The first picture stands for the time that the encoder needs to open, so the rate counts from the second.
+    check(times[1] - times[0] <= 0.5, f"the first picture stands for {(times[1] - times[0]) * 1000:.0f} ms")
+    average = (len(times) - 2) / (times[-1] - times[1])
     check(abs(average - args.fps) < args.fps * 0.02, f"average frame rate {average:.3f}")
 
     gaps = [b - a for a, b in zip(times, times[1:])]
