@@ -16,6 +16,7 @@
 - A gallery prefab to watch and delete recordings in the app, and `CameraRecorder.FindRecordings`.
 - `CameraRecorder.Capabilities` tells which optional features work on this device.
 - An example scene, in the Package Manager under Samples.
+- A manual in `Documentation~`, as Markdown and PDF. The README is now a short overview.
 - A native plugin that does not match the C# code now gives a `PluginNotLoaded` error that says so.
 - Experimental: record on 64-bit Windows 10 or newer with Direct3D 11. Tested on one PC, with an NVIDIA card.
 
