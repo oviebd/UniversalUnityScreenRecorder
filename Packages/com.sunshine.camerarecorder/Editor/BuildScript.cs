@@ -206,7 +206,7 @@ namespace SunShine.CameraRecorder.Editor
                     // Unity's Xcode project disables exceptions, but AVAssetWriter throws on some errors.
                     importer.SetPlatformData(BuildTarget.iOS, "CompileFlags", "-fobjc-arc -fobjc-exceptions");
                     importer.SetPlatformData(BuildTarget.iOS, "FrameworkDependencies",
-                        "AVFoundation;AudioToolbox;CoreMedia;CoreVideo;Metal;UIKit;");
+                        "AVFoundation;AudioToolbox;CoreMedia;CoreVideo;Metal;Photos;UIKit;VideoToolbox;");
                 });
             }
         }

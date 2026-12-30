@@ -12,9 +12,9 @@ each platform, and solutions to common problems. It is also there as a PDF.
 | Windows 10, 64-bit | Direct3D 11, not 12 | **Experimental: tested on one PC, with an NVIDIA GeForce MX150** |
 
 - Pause and resume, a time limit, quality presets, folders and file names
-- The game's sound and the microphone, alone or mixed (the microphone on macOS only so far)
-- H.264, or HEVC for smaller files (HEVC on macOS only so far)
-- A copy in the user's Movies folder (macOS only so far)
+- The game's sound and the microphone, alone or mixed (the microphone on macOS and iOS so far)
+- H.264, or HEVC for smaller files (HEVC on macOS and iOS so far)
+- A copy in the user's Movies folder on macOS, or in Photos on iOS
 - Prefabs: a record button, and a gallery to watch and delete recordings in the game
 
 ## Without code

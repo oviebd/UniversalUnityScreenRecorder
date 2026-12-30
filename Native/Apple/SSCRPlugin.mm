@@ -7,9 +7,8 @@
 #include "SSCRAudioSinks.h"
 #include "SSCRSaves.h"
 
-#if TARGET_OS_OSX
+#import <TargetConditionals.h>
 #import <VideoToolbox/VideoToolbox.h>
-#endif
 
 #include <mutex>
 #include <string.h>
@@ -101,8 +100,7 @@ SSCR_EXPORT int SSCR_IsReady() { return g_metal != nullptr; }
 
 SSCR_EXPORT int SSCR_GetApiVersion() { return SSCR_API_VERSION; }
 
-#if TARGET_OS_OSX
-/// Every Mac can encode HEVC in software, but not fast enough to record a game with it.
+/// Software can encode HEVC everywhere, but not fast enough to record a game with it.
 static bool HasHevcHardware() {
     CFArrayRef list = NULL;
     if (VTCopyVideoEncoderList(NULL, &list) != noErr || !list) return false;
@@ -130,13 +128,6 @@ SSCR_EXPORT int SSCR_SaveToGallery(const char *path, const char *folder) {
         return save;
     }
 }
-#else
-/// HEVC, the microphone and the gallery are not implemented here yet.
-SSCR_EXPORT int SSCR_GetCapabilities() { return 0; }
-SSCR_EXPORT int SSCR_GetMicrophonePermission() { return SSCRPermissionDenied; }
-SSCR_EXPORT void SSCR_RequestMicrophonePermission() {}
-SSCR_EXPORT int SSCR_SaveToGallery(const char *, const char *) { return 0; }
-#endif
 
 SSCR_EXPORT int SSCR_GetSaveResult(int save, int *errorCode, char *text, int capacity) {
     return g_saves.Take(save, errorCode, text, capacity);

@@ -95,9 +95,7 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
     std::unique_ptr<SSCRAudioMixer> _mixer;
     int64_t _audioPosition;
     int64_t _audioDiscarded;
-#if TARGET_OS_OSX
     SSCRMicrophone *_microphone;
-#endif
 
 #if TARGET_OS_IOS
     // Used only on the main thread.
@@ -287,7 +285,6 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
 
 /// Queue only. Opening it takes a moment, so the microphone joins a recording that already runs.
 - (void)startMicrophone {
-#if TARGET_OS_OSX
     if (!_microphoneRing) return;
     __weak SSCRRecorder *weakSelf = self;
     dispatch_queue_t queue = _queue;
@@ -298,14 +295,11 @@ CMTime TimeFromNs(int64_t ns) { return CMTimeMake(ns, kNsPerSecond); }
                                                  });
                                              }];
     [_microphone start];
-#endif
 }
 
 - (void)stopAudio {
     if (_audioTimer) dispatch_source_cancel(_audioTimer);
-#if TARGET_OS_OSX
     [_microphone stop];
-#endif
 }
 
 - (void)startAudioTimer {

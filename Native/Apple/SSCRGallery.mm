@@ -1,13 +1,18 @@
 // Edit only in Native/Apple, then run build_apple.sh.
 #import "SSCRGallery.h"
 
-#if TARGET_OS_OSX
+#import <TargetConditionals.h>
+#if TARGET_OS_IOS
+#import <Photos/Photos.h>
+#endif
 
 #if !__has_feature(objc_arc)
 #error SSCRGallery.mm must be compiled with -fobjc-arc
 #endif
 
 @implementation SSCRGallery
+
+#if TARGET_OS_OSX
 
 + (void)savePath:(NSString *)path folder:(NSString *)folder onDone:(void (^)(SSCRErrorCode, NSString *))onDone {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -54,6 +59,40 @@
     return result;
 }
 
-@end
+#else
+
++ (void)savePath:(NSString *)path folder:(NSString *)folder onDone:(void (^)(SSCRErrorCode, NSString *))onDone {
+    // Without this text iOS ends the app as soon as it asks for permission.
+    if (![NSBundle.mainBundle objectForInfoDictionaryKey:@"NSPhotoLibraryAddUsageDescription"]) {
+        onDone(SSCRErrorGalleryPermissionDenied, @"Info.plist has no NSPhotoLibraryAddUsageDescription.");
+        return;
+    }
+    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly
+                                               handler:^(PHAuthorizationStatus status) {
+                                                   if (status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited)
+                                                       [self addPath:path onDone:onDone];
+                                                   else
+                                                       onDone(SSCRErrorGalleryPermissionDenied,
+                                                              @"The user did not allow adding to Photos. It can be changed in the Settings app.");
+                                               }];
+}
+
++ (void)addPath:(NSString *)path onDone:(void (^)(SSCRErrorCode, NSString *))onDone {
+    __block NSString *identifier = nil;
+    [PHPhotoLibrary.sharedPhotoLibrary
+        performChanges:^{
+            PHAssetResourceCreationOptions *options = [[PHAssetResourceCreationOptions alloc] init];
+            options.originalFilename = path.lastPathComponent;
+            PHAssetCreationRequest *request = [PHAssetCreationRequest creationRequestForAsset];
+            [request addResourceWithType:PHAssetResourceTypeVideo fileURL:[NSURL fileURLWithPath:path] options:options];
+            identifier = request.placeholderForCreatedAsset.localIdentifier;
+        }
+        completionHandler:^(BOOL success, NSError *error) {
+            if (success) onDone(SSCRErrorNone, identifier ?: @"");
+            else onDone(SSCRErrorSaveToGalleryFailed, error.localizedDescription ?: @"Unknown error.");
+        }];
+}
 
 #endif
+
+@end

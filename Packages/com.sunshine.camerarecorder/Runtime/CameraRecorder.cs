@@ -121,7 +121,7 @@ namespace SunShine.CameraRecorder
         public RecorderCodec ActualCodec { get; private set; }
 
         /// <summary>
-        /// Where the copy of the last file is, when Completed is raised or StopAsync returns. Null
+        /// Where the copy of the last file is (iOS: its identifier in Photos), when Completed is raised or StopAsync returns. Null
         /// without RecorderSettings.SaveToGallery or when the copy failed.
         /// </summary>
         public string GalleryPath { get; private set; }

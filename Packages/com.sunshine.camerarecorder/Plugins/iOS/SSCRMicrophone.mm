@@ -2,11 +2,10 @@
 // Edit only in Native/Apple, then run build_apple.sh.
 #import "SSCRMicrophone.h"
 
-#import <TargetConditionals.h>
-#if TARGET_OS_OSX
-
 #import <AVFoundation/AVFoundation.h>
+#import <TargetConditionals.h>
 
+#include <mutex>
 #include <vector>
 
 #if !__has_feature(objc_arc)
@@ -16,6 +15,51 @@
 namespace {
 
 const int64_t kRetryNs = NSEC_PER_SEC;
+
+#if TARGET_OS_IOS
+// The app has one audio session, but may have several recorders. The first one that needs the
+// microphone changes the session and the last one restores it.
+std::mutex g_sessionMutex;
+int g_sessionUsers = 0;
+NSString *g_savedCategory;
+NSString *g_savedMode;
+AVAudioSessionCategoryOptions g_savedOptions;
+
+/// Returns nil on success, otherwise a description of the problem.
+NSString *BorrowAudioSession() {
+    std::lock_guard<std::mutex> lock(g_sessionMutex);
+    AVAudioSession *audio = AVAudioSession.sharedInstance;
+    if (g_sessionUsers == 0) {
+        g_savedCategory = audio.category;
+        g_savedMode = audio.mode;
+        g_savedOptions = audio.categoryOptions;
+    }
+    if (![audio.category isEqualToString:AVAudioSessionCategoryPlayAndRecord]) {
+        // Without these options the game would play from the earpiece, and Bluetooth headphones would
+        // fall silent. A2DP keeps their full quality, and the phone's own microphone is used.
+        AVAudioSessionCategoryOptions options = AVAudioSessionCategoryOptionDefaultToSpeaker | AVAudioSessionCategoryOptionAllowBluetoothA2DP;
+        // Ambient lets the user's music play on, so this must too.
+        if ([audio.category isEqualToString:AVAudioSessionCategoryAmbient] || (audio.categoryOptions & AVAudioSessionCategoryOptionMixWithOthers))
+            options |= AVAudioSessionCategoryOptionMixWithOthers;
+        NSError *error = nil;
+        if (![audio setCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault options:options error:&error] ||
+            ![audio setActive:YES error:&error]) {
+            if (g_sessionUsers == 0) [audio setCategory:g_savedCategory mode:g_savedMode options:g_savedOptions error:nil];
+            return error.localizedDescription ?: @"The audio session does not allow recording.";
+        }
+    }
+    g_sessionUsers++;
+    return nil;
+}
+
+void ReturnAudioSession() {
+    std::lock_guard<std::mutex> lock(g_sessionMutex);
+    if (--g_sessionUsers > 0) return;
+    NSError *error = nil;
+    if (![AVAudioSession.sharedInstance setCategory:g_savedCategory mode:g_savedMode options:g_savedOptions error:&error])
+        NSLog(@"[CameraRecorder] The audio session could not be restored: %@", error.localizedDescription);
+}
+#endif
 
 }  // namespace
 
@@ -33,13 +77,16 @@ const int64_t kRetryNs = NSEC_PER_SEC;
     void (^_onProblem)(NSString *);
     AVCaptureDevice *_device;
     BOOL _stopped;
+#if TARGET_OS_IOS
+    BOOL _borrowed;
+#endif
 
     // Used only on _samples.
     std::vector<float> _copy;
 }
 
 + (SSCRPermission)permission {
-    // Without this text macOS ends the app as soon as it asks for the microphone.
+    // Without this text the system ends the app as soon as it asks for the microphone.
     if (![NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"]) return SSCRPermissionNotDeclared;
     switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
         case AVAuthorizationStatusNotDetermined: return SSCRPermissionNotAsked;
@@ -72,7 +119,12 @@ const int64_t kRetryNs = NSEC_PER_SEC;
 - (void)start {
     dispatch_async(_control, ^{
         if (self->_stopped) return;
-        NSString *problem = [self open];
+        NSString *problem = nil;
+#if TARGET_OS_IOS
+        problem = BorrowAudioSession();
+        self->_borrowed = problem == nil;
+#endif
+        if (!problem) problem = [self open];
         if (problem) self->_onProblem(problem);
         self->_onProblem = nil;
     });
@@ -83,6 +135,10 @@ const int64_t kRetryNs = NSEC_PER_SEC;
         self->_stopped = YES;
         self->_onProblem = nil;
         [self close];
+#if TARGET_OS_IOS
+        if (self->_borrowed) ReturnAudioSession();
+        self->_borrowed = NO;
+#endif
     });
 }
 
@@ -96,6 +152,7 @@ const int64_t kRetryNs = NSEC_PER_SEC;
     if (!input) return error.localizedDescription ?: @"The microphone could not be opened.";
 
     AVCaptureAudioDataOutput *output = [[AVCaptureAudioDataOutput alloc] init];
+#if TARGET_OS_OSX  // iOS always delivers 16-bit numbers
     output.audioSettings = @{
         AVFormatIDKey : @(kAudioFormatLinearPCM),
         AVNumberOfChannelsKey : @1,
@@ -104,9 +161,13 @@ const int64_t kRetryNs = NSEC_PER_SEC;
         AVLinearPCMIsBigEndianKey : @NO,
         AVLinearPCMIsNonInterleaved : @NO,
     };
+#endif
     [output setSampleBufferDelegate:self queue:_samples];
 
     AVCaptureSession *session = [[AVCaptureSession alloc] init];
+#if TARGET_OS_IOS
+    session.automaticallyConfiguresApplicationAudioSession = NO;  // BorrowAudioSession did it
+#endif
     if (![session canAddInput:input] || ![session canAddOutput:output]) return @"The microphone cannot be recorded.";
     [session addInput:input];
     [session addOutput:output];
@@ -156,9 +217,28 @@ const int64_t kRetryNs = NSEC_PER_SEC;
     if (!format || !data || frames <= 0) return;
 
     int channels = (int)format->mChannelsPerFrame;
-    _copy.resize((size_t)frames * channels);
-    size_t bytes = _copy.size() * sizeof(float);
-    if (CMBlockBufferGetDataLength(data) != bytes || CMBlockBufferCopyDataBytes(data, 0, bytes, _copy.data()) != noErr) return;
+    size_t count = (size_t)frames * channels;
+    _copy.resize(count);
+    // 16-bit numbers go into the second half of the buffer and are widened from the front.
+    BOOL isFloat = (format->mFormatFlags & kAudioFormatFlagIsFloat) && format->mBitsPerChannel == 32;
+    BOOL isInt16 = (format->mFormatFlags & kAudioFormatFlagIsSignedInteger) && format->mBitsPerChannel == 16;
+    if (!isFloat && !isInt16) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            NSLog(@"[CameraRecorder] The microphone has an unknown sample format and stays silent.");
+        });
+        return;
+    }
+    size_t bytes = count * (isFloat ? sizeof(float) : sizeof(int16_t));
+    char *target = (char *)_copy.data() + count * sizeof(float) - bytes;
+    if (CMBlockBufferGetDataLength(data) != bytes || CMBlockBufferCopyDataBytes(data, 0, bytes, target) != noErr) return;
+    if (isInt16) {
+        for (size_t i = 0; i < count; i++) {
+            int16_t value;
+            memcpy(&value, target + i * sizeof(value), sizeof(value));
+            _copy[i] = value / 32768.0f;
+        }
+    }
 
     // The session may run on the microphone's clock. The recording runs on the host's.
     CMClockRef clock = [self clockOf:self.session];
@@ -169,7 +249,7 @@ const int64_t kRetryNs = NSEC_PER_SEC;
 }
 
 - (CMClockRef)clockOf:(AVCaptureSession *)session {
-    if (@available(macOS 12.3, *)) return session.synchronizationClock;
+    if (@available(macOS 12.3, iOS 15.4, *)) return session.synchronizationClock;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     return session.masterClock;
@@ -177,5 +257,3 @@ const int64_t kRetryNs = NSEC_PER_SEC;
 }
 
 @end
-
-#endif

@@ -386,12 +386,12 @@ namespace SunShine.CameraRecorder.TestApp
             objc_msgSend(app, sel_registerName("hide:"), IntPtr.Zero);
             objc_msgSend(app, sel_registerName("performSelector:withObject:afterDelay:"), sel_registerName("unhide:"), IntPtr.Zero, seconds);
         }
-
-        void OnApplicationFocus(bool focus) => Debug.Log($"SSCR_FOCUS: {focus} at {Time.realtimeSinceStartup:0.00}");
-        void OnApplicationPause(bool paused) => Debug.Log($"SSCR_APP_PAUSE: {paused} at {Time.realtimeSinceStartup:0.00}");
 #else
         static void HideApp(double seconds) => throw new PlatformNotSupportedException("-sscr-hide works on macOS only.");
 #endif
+
+        void OnApplicationFocus(bool focus) => Debug.Log($"SSCR_FOCUS: {focus} at {Time.realtimeSinceStartup:0.00}");
+        void OnApplicationPause(bool paused) => Debug.Log($"SSCR_APP_PAUSE: {paused} at {Time.realtimeSinceStartup:0.00}");
 
         static string Option(string name)
         {
@@ -405,7 +405,7 @@ namespace SunShine.CameraRecorder.TestApp
 #if UNITY_ANDROID && !UNITY_EDITOR
         static string[] s_arguments;
 
-        static string[] Arguments()
+        internal static string[] Arguments()
         {
             if (s_arguments != null) return s_arguments;
             using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
@@ -422,7 +422,7 @@ namespace SunShine.CameraRecorder.TestApp
             return debug.CallStatic<long>("getPss") / 1024.0;
         }
 #elif UNITY_STANDALONE_WIN && !UNITY_EDITOR
-        static string[] Arguments() => Environment.GetCommandLineArgs();
+        internal static string[] Arguments() => Environment.GetCommandLineArgs();
 
         [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr process, ulong[] info, int size);
@@ -439,7 +439,15 @@ namespace SunShine.CameraRecorder.TestApp
             return K32GetProcessMemoryInfo(GetCurrentProcess(), info, 80) ? info[9] / 1048576.0 : -1;
         }
 #else
-        static string[] Arguments() => Environment.GetCommandLineArgs();
+        internal static string[] Arguments()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            // Unity does not see the options of an iOS app, but it sees environment variables.
+            return (Environment.GetEnvironmentVariable("SSCR_ARGS") ?? "").Split(' ');
+#else
+            return Environment.GetCommandLineArgs();
+#endif
+        }
 
 #if UNITY_IOS && !UNITY_EDITOR
         const string System_ = "__Internal";

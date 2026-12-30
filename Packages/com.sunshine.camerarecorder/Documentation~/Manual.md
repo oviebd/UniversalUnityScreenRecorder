@@ -28,7 +28,7 @@ You need Unity 2022.3 or newer, with the Built-in Render Pipeline or URP.
 | Android 8 (API 26) or newer | Vulkan or OpenGL ES 3.1 | Experimental: tested on one phone, a Galaxy S21 with Android 15 |
 | Windows 10 or newer, 64-bit | Direct3D 11 | Experimental: tested on one PC, with an NVIDIA GeForce MX150 |
 
-The microphone, HEVC and saving to the gallery work on macOS only so far. See [Platforms and permissions](#5-platforms-and-permissions).
+The microphone, HEVC and saving to the gallery work on macOS and iOS so far. See [Platforms and permissions](#5-platforms-and-permissions).
 
 ### Install
 
@@ -172,7 +172,7 @@ settings.GameVolume = 0.6f; // quieter game, so that the voice is clear
 
 - About the first third of a second has no voice, because opening the microphone takes a moment.
 - If the microphone is unplugged, the system's new default microphone takes over. If there is none at the start, the recording fails.
-- The microphone stays open during a pause, and macOS shows its orange dot. Nothing from the pause is in the file.
+- The microphone stays open during a pause, and the system shows its orange dot. Nothing from the pause is in the file.
 - With speakers, the microphone also hears the game. Headphones avoid this echo.
 
 ### HEVC
@@ -189,13 +189,13 @@ settings.Codec = RecorderCodec.Hevc;
 
 ### Save to the gallery
 
-With `SaveToGallery`, the finished file is also copied to the user's Movies folder, into a folder named like `FolderName`.
+With `SaveToGallery`, the finished file is also copied to where the user looks for videos: on macOS the Movies folder, into a folder named like `FolderName`, and on iOS the Photos app.
 
 ```csharp
 settings.SaveToGallery = true;
 ```
 
-- `StopAsync` and `Completed` wait for the copy. Then `GalleryPath` has its path. If there is no copy, `GalleryError` tells why.
+- `StopAsync` and `Completed` wait for the copy. Then `GalleryPath` has its path, or on iOS its identifier in Photos. If there is no copy, `GalleryError` tells why.
 - If the copy fails, a warning is logged and the recording itself is kept.
 - An existing file is not replaced. The copy gets a number instead.
 
@@ -207,7 +207,7 @@ settings.SaveToGallery = true;
 2. Connect a button's **On Click** event to `RecordingGallery.Open`.
 3. If you changed the folder of the recorder, set the same **Folder Name** in the gallery.
 
-Deleting removes the game's own file. A copy in the Movies folder stays. The gallery is a normal prefab, so you can change its colors, texts and layout.
+Deleting removes the game's own file. A copy in the Movies folder or in Photos stays. The gallery is a normal prefab, so you can change its colors, texts and layout.
 
 The sound of a video that plays in the gallery is not recorded, even if a recording runs meanwhile.
 
@@ -238,7 +238,7 @@ One recorder makes one file at a time. After it has stopped, you can start it ag
 | `ElapsedSeconds` | Recorded time without pauses |
 | `CapturedFrames`, `DroppedFrames` | Frames in the file, and frames left out because the encoder or the graphics card was too slow |
 | `ActualCodec` | The codec of the file. Final when the first frame was recorded |
-| `GalleryPath`, `GalleryError` | Result of `SaveToGallery`: the path of the copy, or why there is none. Both are null without it |
+| `GalleryPath`, `GalleryError` | Result of `SaveToGallery`: the path of the copy (iOS: its identifier in Photos), or why there is none. Both are null without it |
 | `CameraRecorder.IsSupported` | True if this device and graphics API can record |
 | `CameraRecorder.Capabilities` | Optional features of this device: `Hevc`, `Microphone`, `SaveToGallery`, or `None` |
 | `CameraRecorder.RequestMicrophonePermissionAsync()` | Asks the player if needed. Returns true if the microphone may be recorded |
@@ -341,9 +341,9 @@ If the object is destroyed during a recording, for example by a scene change, th
 | Feature | macOS | iOS | Android | Windows |
 | --- | --- | --- | --- | --- |
 | Picture, game sound, pause, time limit | yes | yes | yes | yes |
-| Microphone | yes | not yet | not yet | not yet |
-| HEVC | with a hardware encoder | not yet | not yet | not yet |
-| Save to the gallery | Movies folder | not yet | not yet | not yet |
+| Microphone | yes | yes | not yet | not yet |
+| HEVC | with a hardware encoder | with a hardware encoder | not yet | not yet |
+| Save to the gallery | Movies folder | Photos | not yet | not yet |
 
 Where a feature is missing: `RecordMicrophone` makes `Start` throw `NotSupported`. `Hevc` becomes H.264 with a warning. `SaveToGallery` logs a warning, and the recording is kept.
 
@@ -359,6 +359,9 @@ Where a feature is missing: `RecordMicrophone` makes `Start` throw `NotSupported
 - When the app goes to the background, the file is finished. The state becomes `Interrupted`, and `StopAsync` returns the file.
 - Short interruptions, such as Control Center, only pause the recording.
 - Game sound needs no permission.
+- iOS asks for the microphone and for Photos with a sentence from your app. Apple wants both sentences in every app that contains this plugin. If yours has none, the build adds a default one. Write your own for the microphone in **Player Settings > Microphone Usage Description**, and for Photos as `NSPhotoLibraryAddUsageDescription` in `Info.plist`, with a build step whose `callbackOrder` is below 1000.
+- iOS asks for Photos at the first `SaveToGallery`, after the recording. The app may only add videos and sees none of the user's. Albums would need access to everything, so `FolderName` has no effect in Photos.
+- While the microphone is open, iOS changes how the app plays sound. The game's sound stops for about 0.4 seconds when the recording starts, also in the video. Then it plays from the speaker again.
 
 ### Android
 

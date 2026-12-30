@@ -43,7 +43,7 @@ namespace SunShine.CameraRecorder.TestApp
                     else
                     {
                         if (!HasFlag("-sscr-mouse")) await RunAll();
-                        await RunMouse();
+                        if (!OnPhone) await RunMouse();
                     }
                 }
             }
@@ -146,7 +146,7 @@ namespace SunShine.CameraRecorder.TestApp
                 string[] lines = Result().Split('\n');
                 string file = lines[0].Substring(lines[0].IndexOf(": ", StringComparison.Ordinal) + 2);
                 copy = lines.Length > 1 && lines[1].StartsWith("Copy: ") ? lines[1].Substring(6) : null;
-                Check(File.Exists(copy) && new FileInfo(copy).Length == new FileInfo(file).Length, $"the copy is complete: {copy}");
+                Check(CopyExists(copy) && (OnPhone || new FileInfo(copy).Length == new FileInfo(file).Length), $"the copy is complete: {copy}");
             }
             Get<Toggle>("Save to Gallery").isOn = false;
             Get<Dropdown>("Codec").value = 0;
@@ -203,13 +203,18 @@ namespace SunShine.CameraRecorder.TestApp
                 Check(!File.Exists(items[i].Path), "delete");
             }
             await Task.Delay(100);
-            Check(GameObject.Find("Message").GetComponent<Text>().text == "2 recordings" && File.Exists(copy), "the copy stays");
+            Check(GameObject.Find("Message").GetComponent<Text>().text == "2 recordings" && CopyExists(copy), "the copy stays");
             Click("Close Gallery");
             Check(!FindAnyObjectByType<RecordingGallery>().IsOpen, "closed");
             Field("Folder", s_folder);
             Field("Time limit, s (0 = none)", "0");
             Field("File name", "");
         }
+
+        static bool OnPhone => Application.isMobilePlatform;
+
+        /// <summary>iOS tells only an identifier in Photos, which the app may not look up.</summary>
+        static bool CopyExists(string copy) => OnPhone ? !string.IsNullOrEmpty(copy) : File.Exists(copy);
 
         static string PlayerText() => GameObject.Find("Player Message").GetComponent<Text>().text;
 
@@ -441,11 +446,11 @@ namespace SunShine.CameraRecorder.TestApp
 
         static string Option(string name)
         {
-            string[] args = Environment.GetCommandLineArgs();
+            string[] args = TestRunner.Arguments();
             int index = Array.IndexOf(args, name);
             return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
         }
 
-        static bool HasFlag(string name) => Array.IndexOf(Environment.GetCommandLineArgs(), name) >= 0;
+        static bool HasFlag(string name) => Array.IndexOf(TestRunner.Arguments(), name) >= 0;
     }
 }
