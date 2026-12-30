@@ -33,6 +33,7 @@ namespace SunShine.CameraRecorder.TestApp
         {
             try
             {
+                Screen.sleepTimeout = SleepTimeout.NeverSleep; // the screen turning off ends a recording
                 await Task.Delay(1000);
                 Debug.Log($"SSCR_SCREEN: {Screen.width}x{Screen.height} {Screen.fullScreenMode}");
                 Screenshot("idle");

@@ -7,15 +7,18 @@
 - Events `StateChanged`, `Completed` and `Failed`, and `CameraRecorder.ElapsedSeconds`.
 - `CameraRecorderBehaviour` records without code. Its Inspector has every setting, and buttons in Play mode.
 - A prefab with a record button, and menu entries under GameObject > Camera Recorder.
-- macOS and iOS: `RecordMicrophone` records the microphone, alone or mixed with the game's sound. `GameVolume` and
+- macOS, iOS and Android: `RecordMicrophone` records the microphone, alone or mixed with the game's sound. `GameVolume` and
   `MicrophoneVolume` set the balance, and `RequestMicrophonePermissionAsync` asks the user.
-- macOS and iOS: `RecorderSettings.Codec` can be `Hevc`, for smaller files. Devices without it record H.264, and
+- macOS, iOS and Android: `RecorderSettings.Codec` can be `Hevc`, for smaller files. Devices without it record H.264, and
   `CameraRecorder.ActualCodec` tells which one was used.
-- `SaveToGallery` copies the finished file to the Movies folder on macOS, and to Photos on iOS. `CameraRecorder.GalleryPath` and
-  `GalleryError` tell the result.
+- `SaveToGallery` copies the finished file to the Movies folder on macOS and Android, and to Photos on iOS.
+  `CameraRecorder.GalleryPath` and `GalleryError` tell the result.
 - A gallery prefab to watch and delete recordings in the app, and `CameraRecorder.FindRecordings`.
 - `CameraRecorder.Capabilities` tells which optional features work on this device.
 - iOS builds get default permission sentences for the microphone and Photos if the game has none.
+- Android builds declare the microphone if Microphone Usage Description is filled in, and storage access for Android 8 and 9.
+- Fixed lost frames on phones whose frames come unevenly: a 60 fps recording had only 48 on a Galaxy S21.
+- Fixed Android files that were larger than `VideoBitrate` asks for.
 - An example scene, in the Package Manager under Samples.
 - A manual in `Documentation~`, as Markdown and PDF. The README is now a short overview.
 - A native plugin that does not match the C# code now gives a `PluginNotLoaded` error that says so.

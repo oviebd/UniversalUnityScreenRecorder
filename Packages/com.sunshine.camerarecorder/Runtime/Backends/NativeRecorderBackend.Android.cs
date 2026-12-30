@@ -31,6 +31,14 @@ namespace SunShine.CameraRecorder
             Stop(elapsed);
         }
 
+        // Loads the plugin through Java, which gives it access to permissions, encoders and the gallery.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void Register()
+        {
+            try { using var helper = new AndroidJavaClass("com.sunshine.camerarecorder.SSCRAndroid"); }
+            catch (AndroidJavaException e) { Debug.LogException(e); }
+        }
+
         partial void OnReleased()
         {
             s_collectFunction = _renderEvent;

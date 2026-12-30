@@ -22,6 +22,24 @@ namespace SunShine.CameraRecorder.Tests
             Assert.AreEqual(0, clock.MissedFrames);
         }
 
+        [TestCase(60, 60)]
+        [TestCase(60, 30)]
+        [TestCase(60, 24)]
+        public void UnsteadyGameLosesNoFrames(int gameRate, int fps)
+        {
+            // Phones: 60 frames per second on average, but each up to 8 ms early or late.
+            var random = new System.Random(3);
+            for (int run = 0; run < 50; run++)
+            {
+                FrameClock clock = Started(fps: fps);
+                int frames = 0;
+                for (int i = 0; i < gameRate * 10; i++)
+                    if (clock.TryTick(100.01 + i / (double)gameRate + (random.NextDouble() - 0.5) * 0.016, out _)) frames++;
+                Assert.AreEqual(fps * 10, frames, 2);
+                Assert.LessOrEqual(clock.MissedFrames, 1);
+            }
+        }
+
         [Test]
         public void SpacingStaysEvenForAnyStartPhase()
         {

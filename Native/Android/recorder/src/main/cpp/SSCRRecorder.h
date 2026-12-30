@@ -20,8 +20,9 @@
 
 #include "SSCRApi.h"
 
+class SSCRAudioMixer;
 class SSCRAudioRing;
-class SSCRAudioTimeline;
+class SSCRMicrophone;
 class SSCRVulkanFrames;
 
 int64_t SSCRHostNow();
@@ -49,8 +50,8 @@ public:
     /// False when the GPU or a thread still needs it; then call this again in a later frame.
     bool ReleaseCopyTargets();
 
-    /// Null when audio is not recorded.
-    std::shared_ptr<SSCRAudioRing> AudioRing() const { return _ring; }
+    /// Null when the game's sound is not recorded.
+    std::shared_ptr<SSCRAudioRing> GameRing() const { return _gameRing; }
     void SetClock(int64_t elapsedNs, bool running);
 
     void Stop(int64_t endNs);
@@ -91,6 +92,9 @@ private:
     void RunWriter();
     bool OpenFile();
     bool OpenVideoEncoder();
+    /// Returns an empty text on success.
+    std::string OpenVideoEncoder(SSCRCodec codec, int level);
+    void CloseVideoEncoder();
     bool OpenAudioEncoder();
     void WriteUntilDone();
     bool Drain(AMediaCodec *codec, bool audio, int64_t timeoutUs);
@@ -127,7 +131,9 @@ private:
     const GLuint _source;  // OpenGL ES
     const std::unique_ptr<SSCRVulkanFrames> _vulkan;  // null with OpenGL ES
     const EGLDisplay _display;
-    std::shared_ptr<SSCRAudioRing> _ring;
+    // Null when that sound is not recorded.
+    std::shared_ptr<SSCRAudioRing> _gameRing;
+    std::shared_ptr<SSCRAudioRing> _microphoneRing;
 
     std::mutex _mutex;
     std::condition_variable _changed;
@@ -135,6 +141,7 @@ private:
     SSCRState _state = SSCRStateStarting;
     SSCRErrorCode _problemCode = SSCRErrorNone;
     std::string _problem;
+    SSCRCodec _codec;
     std::deque<Job> _jobs;
     std::vector<ClockMark> _clockMarks;
     int _inFlight = 0;
@@ -181,8 +188,8 @@ private:
     AMediaCodec *_audio = nullptr;
     int _audioRate = 0;
     int64_t _audioDelayUs = 0;
-    std::unique_ptr<SSCRAudioTimeline> _timeline;
-    std::vector<float> _audioBlock;
+    std::unique_ptr<SSCRAudioMixer> _mixer;
+    std::unique_ptr<SSCRMicrophone> _microphone;
     int64_t _audioPosition = 0;
     int64_t _audioDiscarded = 0;
     int64_t _nextAudioNs = 0;

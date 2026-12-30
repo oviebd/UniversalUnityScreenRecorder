@@ -28,7 +28,7 @@ You need Unity 2022.3 or newer, with the Built-in Render Pipeline or URP.
 | Android 8 (API 26) or newer | Vulkan or OpenGL ES 3.1 | Experimental: tested on one phone, a Galaxy S21 with Android 15 |
 | Windows 10 or newer, 64-bit | Direct3D 11 | Experimental: tested on one PC, with an NVIDIA GeForce MX150 |
 
-The microphone, HEVC and saving to the gallery work on macOS and iOS so far. See [Platforms and permissions](#5-platforms-and-permissions).
+The microphone, HEVC and saving to the gallery work everywhere except on Windows so far. See [Platforms and permissions](#5-platforms-and-permissions).
 
 ### Install
 
@@ -189,7 +189,7 @@ settings.Codec = RecorderCodec.Hevc;
 
 ### Save to the gallery
 
-With `SaveToGallery`, the finished file is also copied to where the user looks for videos: on macOS the Movies folder, into a folder named like `FolderName`, and on iOS the Photos app.
+With `SaveToGallery`, the finished file is also copied to where the user looks for videos: on macOS and Android the Movies folder, into a folder named like `FolderName`, and on iOS the Photos app.
 
 ```csharp
 settings.SaveToGallery = true;
@@ -341,9 +341,9 @@ If the object is destroyed during a recording, for example by a scene change, th
 | Feature | macOS | iOS | Android | Windows |
 | --- | --- | --- | --- | --- |
 | Picture, game sound, pause, time limit | yes | yes | yes | yes |
-| Microphone | yes | yes | not yet | not yet |
-| HEVC | with a hardware encoder | with a hardware encoder | not yet | not yet |
-| Save to the gallery | Movies folder | Photos | not yet | not yet |
+| Microphone | yes | yes | yes | not yet |
+| HEVC | with a hardware encoder | with a hardware encoder | with a hardware encoder | not yet |
+| Save to the gallery | Movies folder | Photos | Movies folder | not yet |
 
 Where a feature is missing: `RecordMicrophone` makes `Start` throw `NotSupported`. `Hevc` becomes H.264 with a warning. `SaveToGallery` logs a warning, and the recording is kept.
 
@@ -366,7 +366,9 @@ Where a feature is missing: `RecordMicrophone` makes `Start` throw `NotSupported
 ### Android
 
 - When the app is paused, the file is finished as on iOS. That includes screens that cover the app, such as permission dialogs. Ask for permissions before you start.
-- Files are in the app's own folder. The phone's gallery does not show them.
+- Files are in the app's own folder. The phone's gallery does not show them. With `SaveToGallery` it shows the copy, usually as an album with the name of the folder.
+- The build declares the permission for the microphone only if **Player Settings > Microphone Usage Description** is filled in. Android does not show that sentence, so tell the player yourself why you ask.
+- Saving to the gallery needs no permission since Android 10. On Android 8 and 9, the player is asked at the first copy, after the recording. The build declares this permission for those versions only.
 - Vulkan and OpenGL ES give the same video. With Vulkan, a background thread copies every frame, about 9 ms for a 1080p frame on a Galaxy S21. The game does not wait for it. If a slow phone drops frames, use a smaller size or OpenGLES3.
 - Videos are marked as BT.601, because phone encoders convert colors that way. A player that ignores the mark shows strong colors slightly wrong.
 

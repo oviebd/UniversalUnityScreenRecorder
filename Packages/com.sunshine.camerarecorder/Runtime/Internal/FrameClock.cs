@@ -10,6 +10,9 @@ namespace SunShine.CameraRecorder
         // frames still arrive a few milliseconds early or late, so slightly early ones count.
         const double EarlyTolerance = 0.25;
 
+        // Phones deliver frames unevenly. After a late frame, the next one may catch up on this many.
+        const long MaxBehind = 1;
+
         double _origin;
         double _interval;
         double _pausedTotal;
@@ -68,14 +71,19 @@ namespace SunShine.CameraRecorder
             long due = _captures == 1 ? 1 : _nextIndex;
             if (index < due || elapsed <= _lastTimestamp) return false;
 
-            MissedFrames += index - due;
             if (_captures == 1)
             {
+                MissedFrames += index - due;
                 _captures = 2;
                 _gridStart = elapsed;
-                index = 0;
+                _nextIndex = 1;
             }
-            _nextIndex = index + 1;
+            else
+            {
+                long missed = System.Math.Max(0, index - due - MaxBehind);
+                MissedFrames += missed;
+                _nextIndex = due + missed + 1;
+            }
             _lastTimestamp = elapsed;
             timestamp = elapsed;
             return true;

@@ -67,6 +67,7 @@ namespace SunShine.CameraRecorder.TestApp
             int exitCode = 0;
             try
             {
+                if (HasFlag("-sscr-mic")) await CameraRecorder.RequestMicrophonePermissionAsync();
                 await Task.Delay(1000); // let the first frames settle
                 if (record != null) await Record(double.Parse(record), Option("-sscr-out"));
                 if (cycles != null) await RunCycles(int.Parse(cycles), !HasFlag("-sscr-idle"));

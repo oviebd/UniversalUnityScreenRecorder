@@ -1,10 +1,12 @@
 #include "SSCRRecorder.h"
 
-#include "SSCRAudioRing.h"
-#include "SSCRAudioTimeline.h"
+#include "SSCRAudioMixer.h"
+#include "SSCRJava.h"
+#include "SSCRMicrophone.h"
 #include "SSCRVulkan.h"
 
 #include <GLES2/gl2ext.h>
+#include <android/log.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -46,6 +48,7 @@ const int64_t kMinAudioChunk = 1024;
 const int kAacDelaySamples = 2048;
 
 // Values of android.media.MediaFormat and MediaCodecInfo. The NDK names need API 28.
+const int kBitrateModeConstant = 2;
 const int kColorFormatSurface = 0x7F000789;
 // Hardware encoders may turn RGB into BT.601 video whatever standard is asked for (a Galaxy S21
 // does), so BT.601 is the only label that fits everywhere. The PAL variant has nearly the same
@@ -256,8 +259,11 @@ int64_t SSCRHostNow() {
 
 SSCRRecorder::SSCRRecorder(const SSCRConfig &config, std::string path, void *texture, bool vulkan)
     : _config(config), _path(std::move(path)), _source(vulkan ? 0 : (GLuint)reinterpret_cast<uintptr_t>(texture)),
-      _vulkan(vulkan ? new SSCRVulkanFrames(texture, config.width, config.height, kBufferCount) : nullptr), _display(eglGetDisplay(EGL_DEFAULT_DISPLAY)) {
-    if (config.recordAudio) _ring = std::make_shared<SSCRAudioRing>((int64_t)config.audioSampleRate * kRingSeconds);
+      _vulkan(vulkan ? new SSCRVulkanFrames(texture, config.width, config.height, kBufferCount) : nullptr), _display(eglGetDisplay(EGL_DEFAULT_DISPLAY)),
+      _codec((SSCRCodec)config.videoCodec) {
+    const int64_t capacity = (int64_t)std::max(config.audioSampleRate, 48000) * kRingSeconds;
+    if (config.recordAudio) _gameRing = std::make_shared<SSCRAudioRing>(capacity);
+    if (config.recordMicrophone) _microphoneRing = std::make_shared<SSCRAudioRing>(capacity);
 }
 
 SSCRRecorder::~SSCRRecorder() {
@@ -322,7 +328,7 @@ void SSCRRecorder::EndFrame(int buffer, bool dropped) {
 }
 
 void SSCRRecorder::SetClock(int64_t elapsedNs, bool running) {
-    if (!_ring) return;
+    if (!_gameRing && !_microphoneRing) return;
     std::lock_guard<std::mutex> lock(_mutex);
     _clockMarks.push_back({SSCRHostNow(), elapsedNs, running});
 }
@@ -349,7 +355,7 @@ void SSCRRecorder::Cancel() {
 
 SSCRStatus SSCRRecorder::Status() {
     std::lock_guard<std::mutex> lock(_mutex);
-    return {_state,  _state == SSCRStateFailed ? _problemCode : SSCRErrorNone, SSCRCodecH264,
+    return {_state,  _state == SSCRStateFailed ? _problemCode : SSCRErrorNone, _codec,
             _written, _dropped, _audioWritten, _audioLost, _audioSilent};
 }
 
@@ -661,11 +667,16 @@ void SSCRRecorder::CloseVideoThread() {
 void SSCRRecorder::RunWriter() {
     pthread_setname_np(pthread_self(), "SSCR Writer");
     std::thread video;
-    if (OpenFile() && OpenVideoEncoder() && (!_ring || OpenAudioEncoder())) {
+    if (OpenFile() && OpenVideoEncoder() && ((!_gameRing && !_microphoneRing) || OpenAudioEncoder())) {
         video = std::thread([this] { RunVideo(); });
+        // Opening it takes a moment, so the microphone joins a recording that already runs.
+        if (_microphoneRing)
+            _microphone = std::make_unique<SSCRMicrophone>(
+                _microphoneRing, [this](const std::string &problem) { Problem(SSCRErrorNotSupported, problem); });
         WriteUntilDone();
     }
 
+    _microphone.reset();
     // Stopping the encoder also frees a video thread that waits for it.
     if (Ended() && _video) AMediaCodec_stop(_video);
     if (video.joinable()) video.join();
@@ -693,51 +704,75 @@ bool SSCRRecorder::OpenFile() {
 }
 
 bool SSCRRecorder::OpenVideoEncoder() {
-    media_status_t status = AMEDIA_OK;
-    int level = AvcLevel(_config);
-    // Some encoders reject a profile or level, so the second try leaves the choice to them.
-    for (int attempt = level ? 0 : 1; attempt < 2; attempt++) {
-        _video = AMediaCodec_createEncoderByType("video/avc");
-        if (!_video) return Problem(SSCRErrorEncoderSetupFailed, "This device has no H.264 encoder.");
-        AMediaFormat *format = AMediaFormat_new();
-        AMediaFormat_setString(format, "mime", "video/avc");
-        AMediaFormat_setInt32(format, "width", _config.width);
-        AMediaFormat_setInt32(format, "height", _config.height);
-        AMediaFormat_setInt32(format, "color-format", kColorFormatSurface);
-        AMediaFormat_setInt32(format, "bitrate", _config.videoBitrate);
-        AMediaFormat_setInt32(format, "frame-rate", _config.frameRate);
-        AMediaFormat_setInt32(format, "i-frame-interval", 2);
-        AMediaFormat_setInt32(format, "max-bframes", 0);
-        AMediaFormat_setInt32(format, "priority", 0);
-        AMediaFormat_setInt32(format, "color-standard", kColorStandardBt601Pal);
-        AMediaFormat_setInt32(format, "color-range", kColorRangeLimited);
-        AMediaFormat_setInt32(format, "color-transfer", kColorTransferSdrVideo);
-        if (attempt == 0) {
-            AMediaFormat_setInt32(format, "profile", kAvcProfileHigh);
-            AMediaFormat_setInt32(format, "level", level);
-        }
-        status = AMediaCodec_configure(_video, format, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
-        AMediaFormat_delete(format);
-        if (status == AMEDIA_OK) break;
-        AMediaCodec_delete(_video);
-        _video = nullptr;
+    std::string problem;
+    if (_config.videoCodec == SSCRCodecHevc) {
+        problem = OpenVideoEncoder(SSCRCodecHevc, 0);
+        if (problem.empty()) return true;
+        __android_log_print(ANDROID_LOG_INFO, "SSCR", "%s", problem.c_str());
+        CloseVideoEncoder();
+        std::lock_guard<std::mutex> lock(_mutex);
+        _codec = SSCRCodecH264;  // C# tells the developer
     }
-    if (!_video)
-        return Problem(SSCRErrorEncoderSetupFailed,
-                       Format("The H.264 encoder does not accept %dx%d at %d fps and %d bit/s (%d).",
-                              _config.width, _config.height, _config.frameRate, _config.videoBitrate, status));
+    int level = AvcLevel(_config);
+    if (level) problem = OpenVideoEncoder(SSCRCodecH264, level);
+    if (!level || !problem.empty()) {
+        // Some encoders reject a profile, level or bitrate mode, so this leaves the choice to them.
+        CloseVideoEncoder();
+        problem = OpenVideoEncoder(SSCRCodecH264, 0);
+    }
+    return problem.empty() || Problem(SSCRErrorEncoderSetupFailed, problem);
+}
+
+std::string SSCRRecorder::OpenVideoEncoder(SSCRCodec codec, int level) {
+    const bool hevc = codec == SSCRCodecHevc;
+    const char *name = hevc ? "HEVC" : "H.264";
+    const char *mime = hevc ? "video/hevc" : "video/avc";
+    const int bitrate = hevc ? SSCRHevcBitrate(_config.videoBitrate) : _config.videoBitrate;
+    _video = hevc ? AMediaCodec_createCodecByName(SSCRJavaHevcEncoder().c_str()) : AMediaCodec_createEncoderByType(mime);
+    if (!_video) return Format("This device has no %s encoder.", name);
+    AMediaFormat *format = AMediaFormat_new();
+    AMediaFormat_setString(format, "mime", mime);
+    AMediaFormat_setInt32(format, "width", _config.width);
+    AMediaFormat_setInt32(format, "height", _config.height);
+    AMediaFormat_setInt32(format, "color-format", kColorFormatSurface);
+    AMediaFormat_setInt32(format, "bitrate", bitrate);
+    AMediaFormat_setInt32(format, "frame-rate", _config.frameRate);
+    AMediaFormat_setInt32(format, "i-frame-interval", 2);
+    AMediaFormat_setInt32(format, "max-bframes", 0);
+    AMediaFormat_setInt32(format, "priority", 0);
+    AMediaFormat_setInt32(format, "color-standard", kColorStandardBt601Pal);
+    AMediaFormat_setInt32(format, "color-range", kColorRangeLimited);
+    AMediaFormat_setInt32(format, "color-transfer", kColorTransferSdrVideo);
+    // With a variable bitrate, phones may use several times the bitrate that was asked for.
+    if (hevc || level) AMediaFormat_setInt32(format, "bitrate-mode", kBitrateModeConstant);
+    if (level) {
+        AMediaFormat_setInt32(format, "profile", kAvcProfileHigh);
+        AMediaFormat_setInt32(format, "level", level);
+    }
+    media_status_t status = AMediaCodec_configure(_video, format, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
+    AMediaFormat_delete(format);
+    if (status != AMEDIA_OK)
+        return Format("The %s encoder does not accept %dx%d at %d fps and %d bit/s (%d).", name, _config.width,
+                      _config.height, _config.frameRate, bitrate, status);
     status = AMediaCodec_createInputSurface(_video, &_window);
-    if (status != AMEDIA_OK || !_window)
-        return Problem(SSCRErrorEncoderSetupFailed, Format("The H.264 encoder has no input surface (%d).", status));
+    if (status != AMEDIA_OK || !_window) return Format("The %s encoder has no input surface (%d).", name, status);
     status = AMediaCodec_start(_video);
-    return status == AMEDIA_OK ||
-           Problem(SSCRErrorEncoderSetupFailed, Format("The H.264 encoder did not start (%d).", status));
+    return status == AMEDIA_OK ? "" : Format("The %s encoder did not start (%d).", name, status);
+}
+
+void SSCRRecorder::CloseVideoEncoder() {
+    if (_video) AMediaCodec_delete(_video);
+    if (_window) ANativeWindow_release(_window);
+    _video = nullptr;
+    _window = nullptr;
 }
 
 bool SSCRRecorder::OpenAudioEncoder() {
-    // Same rates as on iOS and macOS. The timeline converts other rates.
+    // Same rates as on iOS and macOS. The mixer converts other rates.
     _audioRate = _config.audioSampleRate == 44100 ? 44100 : 48000;
-    _timeline = std::make_unique<SSCRAudioTimeline>(_audioRate);
+    _mixer = std::make_unique<SSCRAudioMixer>(_audioRate);
+    if (_gameRing) _mixer->AddSource(_gameRing, _config.gameVolume);
+    if (_microphoneRing) _mixer->AddSource(_microphoneRing, _config.microphoneVolume);
     _audio = AMediaCodec_createEncoderByType("audio/mp4a-latm");
     if (!_audio) return Problem(SSCRErrorEncoderSetupFailed, "This device has no AAC encoder.");
     AMediaFormat *format = AMediaFormat_new();
@@ -825,7 +860,7 @@ bool SSCRRecorder::Drain(AMediaCodec *codec, bool audio, int64_t timeoutUs) {
             _waiting.clear();
             continue;
         }
-        if (index < 0) return Problem(SSCRErrorEncodingFailed, Format("The %s encoder failed (%d).", audio ? "AAC" : "H.264", (int)index));
+        if (index < 0) return Problem(SSCRErrorEncodingFailed, Format("The %s encoder failed (%d).", audio ? "AAC" : "video", (int)index));
 
         size_t size = 0;
         uint8_t *data = AMediaCodec_getOutputBuffer(codec, (size_t)index, &size);
@@ -875,10 +910,8 @@ void SSCRRecorder::CollectAudio(int64_t untilNs) {
         std::lock_guard<std::mutex> lock(_mutex);
         marks.swap(_clockMarks);
     }
-    for (const ClockMark &mark : marks) _timeline->SetClock(mark.hostNs, mark.elapsedNs, mark.running);
-    SSCRAudioBlock block;
-    while (_ring->Read(untilNs, &block, &_audioBlock))
-        _timeline->AddBlock(_audioBlock.data(), block.frames, block.sampleRate, block.arrivalNs, block.position);
+    for (const ClockMark &mark : marks) _mixer->SetClock(mark.hostNs, mark.elapsedNs, mark.running);
+    _mixer->Collect(untilNs);
 }
 
 void SSCRRecorder::WriteAudio() {
@@ -886,36 +919,36 @@ void SSCRRecorder::WriteAudio() {
     if (_audioFinished || now < _nextAudioNs) return;
     _nextAudioNs = now + kAudioIntervalNs;
     CollectAudio(now - kAudioDelayNs);
-    if (now - _timeline->Position() > kAudioStallNs) _timeline->SilenceUntil(now - kAudioStallNs / 2);
+    _mixer->FillStalls(now, kAudioStallNs);
     FeedAudio(kMinAudioChunk);
 }
 
 /// Gives the encoder what it takes now and keeps the rest.
 bool SSCRRecorder::FeedAudio(int64_t minimum) {
-    while (_timeline->ReadyFrames() >= minimum && _timeline->ReadyFrames() > 0) {
+    while (_mixer->ReadyFrames() >= minimum && _mixer->ReadyFrames() > 0) {
         ssize_t index = AMediaCodec_dequeueInputBuffer(_audio, 0);
-        int64_t frames = _timeline->ReadyFrames();
+        int64_t frames = _mixer->ReadyFrames();
         if (index < 0) {
             if (frames < (int64_t)_audioRate * kRingSeconds) break;
+            _mixer->Take(frames);
             _audioDiscarded += frames;  // the encoder is stuck, so do not queue without limit
         } else {
             size_t capacity = 0;
             auto *out = reinterpret_cast<int16_t *>(AMediaCodec_getInputBuffer(_audio, (size_t)index, &capacity));
             frames = std::min(frames, (int64_t)(capacity / (2 * sizeof(int16_t))));
-            const float *in = _timeline->Ready();
+            const float *in = _mixer->Take(frames);
             for (int64_t i = 0; i < frames * 2; i++)
                 out[i] = (int16_t)lrintf(std::max(-1.0f, std::min(1.0f, in[i])) * 32767.0f);
             media_status_t status = AMediaCodec_queueInputBuffer(_audio, (size_t)index, 0, (size_t)frames * 2 * sizeof(int16_t),
                                                                  (uint64_t)(_audioPosition * 1000000 / _audioRate), 0);
             if (status != AMEDIA_OK) return Problem(SSCRErrorEncodingFailed, Format("The AAC encoder failed (%d).", status));
         }
-        _timeline->Consume(frames);
         _audioPosition += frames;
     }
     std::lock_guard<std::mutex> lock(_mutex);
     _audioWritten = _audioPosition - _audioDiscarded;
-    _audioLost = _ring->LostFrames() + _audioDiscarded;
-    _audioSilent = _timeline->SilentFrames();
+    _audioLost = _mixer->LostFrames() + _audioDiscarded;
+    _audioSilent = _mixer->SilentFrames();
     return true;
 }
 
@@ -925,12 +958,12 @@ bool SSCRRecorder::FinishAudio(int64_t stopHostNs, int64_t endNs) {
     if (_audioEndQueued) return true;
     if (!_audioFinished) {
         CollectAudio(stopHostNs);
-        if (_timeline->Position() < stopHostNs && SSCRHostNow() < stopHostNs + kAudioStopWaitNs) return true;
-        _timeline->Finish(endNs);
+        if (_mixer->Position() < stopHostNs && SSCRHostNow() < stopHostNs + kAudioStopWaitNs) return true;
+        _mixer->Finish(endNs);
         _audioFinished = true;
     }
     if (!FeedAudio(1)) return false;
-    if (_timeline->ReadyFrames() > 0) return true;
+    if (_mixer->ReadyFrames() > 0) return true;
     ssize_t index = AMediaCodec_dequeueInputBuffer(_audio, 0);
     if (index < 0) return true;
     media_status_t status = AMediaCodec_queueInputBuffer(_audio, (size_t)index, 0, 0,

@@ -75,8 +75,8 @@ namespace SunShine.CameraRecorder
 
         /// <summary>
         /// Also copies the finished file to where the user looks for videos, in a folder with the name
-        /// of FolderName: the Movies folder on macOS, Photos on iOS (without a folder). If that fails, a
-        /// warning is logged and the recording itself is kept. See CameraRecorder.GalleryPath and GalleryError.
+        /// of FolderName: the Movies folder on macOS and Android, Photos on iOS (without a folder). If
+        /// that fails, a warning is logged and the recording itself is kept. See CameraRecorder.GalleryPath and GalleryError.
         /// </summary>
         public bool SaveToGallery = false;
 

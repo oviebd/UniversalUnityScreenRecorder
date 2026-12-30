@@ -2,6 +2,7 @@
 #include "SSCRRecorder.h"
 
 #include "SSCRAudioSinks.h"
+#include "SSCRJava.h"
 #include "SSCRVulkan.h"
 
 #include "IUnityGraphics.h"
@@ -104,22 +105,28 @@ SSCR_EXPORT int SSCR_NeedsCollect() {
 
 SSCR_EXPORT int SSCR_GetApiVersion() { return SSCR_API_VERSION; }
 
-/// HEVC, the microphone and the gallery are not implemented here yet.
-SSCR_EXPORT int SSCR_GetCapabilities() { return 0; }
+SSCR_EXPORT int SSCR_GetCapabilities() {
+    if (!SSCRJavaIsReady()) return 0;
+    return SSCRCapabilityMicrophone | SSCRCapabilitySaveToGallery | (SSCRJavaHevcEncoder().empty() ? 0 : SSCRCapabilityHevc);
+}
 
-// The microphone is not implemented here yet.
-SSCR_EXPORT int SSCR_GetMicrophonePermission() { return SSCRPermissionDenied; }
-SSCR_EXPORT void SSCR_RequestMicrophonePermission() {}
+SSCR_EXPORT int SSCR_GetMicrophonePermission() { return SSCRJavaMicrophonePermission(); }
+SSCR_EXPORT void SSCR_RequestMicrophonePermission() { SSCRJavaRequestMicrophonePermission(); }
 
-// The gallery is not implemented here yet.
-SSCR_EXPORT int SSCR_SaveToGallery(const char *, const char *) { return 0; }
-SSCR_EXPORT int SSCR_GetSaveResult(int, int *errorCode, char *, int) {
-    *errorCode = SSCRErrorNotSupported;
-    return 0;
+SSCR_EXPORT int SSCR_SaveToGallery(const char *path, const char *folder) {
+    int save = SSCRJavaSaves().Begin();
+    SSCRJavaSave(save, path, folder);
+    return save;
+}
+
+SSCR_EXPORT int SSCR_GetSaveResult(int save, int *errorCode, char *text, int capacity) {
+    return SSCRJavaSaves().Take(save, errorCode, text, capacity);
 }
 
 SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *texture, int *errorCode) {
     SSCRErrorCode problem = SSCRCheckConfig(*config, SSCR_GetCapabilities());
+    if (problem == SSCRErrorNone && config->recordMicrophone && SSCR_GetMicrophonePermission() != SSCRPermissionGranted)
+        problem = SSCRErrorMicrophonePermissionDenied;
     if (problem != SSCRErrorNone) {
         *errorCode = problem;
         return 0;
@@ -132,8 +139,8 @@ SSCR_EXPORT int SSCR_Create(const SSCRConfig *config, const char *path, void *te
     int session;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
-        if (recorder->AudioRing()) {
-            int sink = g_sinks.Open(recorder->AudioRing());
+        if (recorder->GameRing()) {
+            int sink = g_sinks.Open(recorder->GameRing());
             if (!sink) {
                 *errorCode = SSCRErrorEncoderSetupFailed;
                 return 0;
