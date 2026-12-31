@@ -114,18 +114,7 @@ namespace SunShine.CameraRecorder
         }
 
         /// <summary>The settings after the preset was applied.</summary>
-        internal RecorderSettings EffectiveSettings()
-        {
-            RecorderSettings settings = Settings.Clone();
-            if (!UsePreset) return settings;
-            RecorderSettings preset = RecorderSettings.FromQuality(Quality, settings.Width, settings.Height);
-            settings.Width = preset.Width;
-            settings.Height = preset.Height;
-            settings.FrameRate = preset.FrameRate;
-            settings.VideoBitrate = preset.VideoBitrate;
-            settings.AudioBitrate = preset.AudioBitrate;
-            return settings;
-        }
+        internal RecorderSettings EffectiveSettings() => UsePreset ? Settings.WithQuality(Quality) : Settings.Clone();
 
         // Keeps the file when another scene is loaded: the recorder finishes it on its own.
         void OnDestroy() => StopRecording();

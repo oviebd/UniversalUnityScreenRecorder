@@ -21,6 +21,9 @@
 - Fixed Android files that were larger than `VideoBitrate` asks for.
 - Fixed recordings without frames, and so without a file, from the second time in Play mode on when domain reload is off.
 - Leaving Play mode in the editor during a recording now finishes the file. It was deleted before.
+- **Tools > Camera Recorder > Recorder Window** records in the editor without changes to the scene. It can
+  start with Play mode, and lists the recordings.
+- The editor's Pause button now pauses the recording. The video had a gap before.
 - An example scene, in the Package Manager under Samples.
 - A manual in `Documentation~`, as Markdown and PDF. The README is now a short overview.
 - A native plugin that does not match the C# code now gives a `PluginNotLoaded` error that says so.

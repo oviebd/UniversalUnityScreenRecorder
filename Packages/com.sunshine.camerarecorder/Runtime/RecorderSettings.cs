@@ -108,6 +108,19 @@ namespace SunShine.CameraRecorder
                 AudioBitrate = audioBitrate
             };
 
+        /// <summary>A copy with the preset applied. Width and Height are the full size of the preset.</summary>
+        internal RecorderSettings WithQuality(RecorderQuality quality)
+        {
+            RecorderSettings settings = Clone();
+            RecorderSettings preset = FromQuality(quality, Width, Height);
+            settings.Width = preset.Width;
+            settings.Height = preset.Height;
+            settings.FrameRate = preset.FrameRate;
+            settings.VideoBitrate = preset.VideoBitrate;
+            settings.AudioBitrate = preset.AudioBitrate;
+            return settings;
+        }
+
         internal RecorderSettings Clone() => (RecorderSettings)MemberwiseClone();
     }
 }

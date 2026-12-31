@@ -15,6 +15,7 @@ each platform, and solutions to common problems. It is also there as a PDF.
 - The game's sound and the microphone, alone or mixed
 - H.264, or HEVC for smaller files
 - A copy in the user's Movies folder (macOS, Android), Videos folder (Windows) or Photos (iOS)
+- A window to record in the Unity editor, without changes to the scene
 - Prefabs: a record button, and a gallery to watch and delete recordings in the game
 
 ## Without code

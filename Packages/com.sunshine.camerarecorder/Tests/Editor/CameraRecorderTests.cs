@@ -444,6 +444,25 @@ namespace SunShine.CameraRecorder.Tests
         }
 
         [Test]
+        public void EditorPauseStopsTheClockAndKeepsUserPause()
+        {
+            CameraRecorder recorder = Create();
+            recorder.Start(_source);
+            _now += 2;
+            recorder.SetEditorPaused(true);
+            Assert.AreEqual((2.0, false), (_backend.ClockElapsed, _backend.ClockRunning));
+            Assert.AreEqual(-1, _backend.AppPausedAt);
+            _now += 3;
+            recorder.SetEditorPaused(false);
+            Assert.AreEqual(RecorderState.Recording, recorder.State);
+            Assert.AreEqual(2, recorder.ElapsedSeconds, 1e-9);
+            recorder.Pause();
+            recorder.SetEditorPaused(true);
+            recorder.SetEditorPaused(false);
+            Assert.AreEqual(RecorderState.Paused, recorder.State);
+        }
+
+        [Test]
         public void BackendLearnsWhenTheAppIsPaused()
         {
             CameraRecorder recorder = Create();

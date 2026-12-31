@@ -49,6 +49,7 @@ namespace SunShine.CameraRecorder
         bool _recordsCamera;
         bool _userPaused;
         bool _systemPaused;
+        bool _editorPaused;
         bool _stopRequested;
         double _finalElapsed;
         RecorderState _reportedState = RecorderState.Idle;
@@ -282,6 +283,7 @@ namespace SunShine.CameraRecorder
             _framesDropped = 0;
             _userPaused = false;
             _systemPaused = false;
+            _editorPaused = _useDriver && RecorderDriver.EditorPaused;
             _stopRequested = false;
             _finalElapsed = 0;
             _completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -293,6 +295,7 @@ namespace SunShine.CameraRecorder
             AudioFramesWritten = AudioFramesLost = AudioFramesSilent = 0;
             FollowAudioListener();
             if (_useDriver) RecorderDriver.Add(this);
+            if (_editorPaused) ApplyPause();
             ReportState();
         }
 
@@ -595,9 +598,18 @@ namespace SunShine.CameraRecorder
             ReportState();
         }
 
+        /// <summary>The Pause button of the Unity editor. The app itself goes on, so the backend is not told.</summary>
+        internal void SetEditorPaused(bool paused)
+        {
+            if (!IsActive) return;
+            _editorPaused = paused;
+            ApplyPause();
+            ReportState();
+        }
+
         void ApplyPause()
         {
-            if (_userPaused || _systemPaused)
+            if (_userPaused || _systemPaused || _editorPaused)
             {
                 _clock.Pause(_now());
                 State = RecorderState.Paused;

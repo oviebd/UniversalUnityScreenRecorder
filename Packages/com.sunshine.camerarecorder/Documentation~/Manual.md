@@ -81,6 +81,21 @@ public class MyRecorder : MonoBehaviour
 
 `Camera.main` is the camera with the tag **MainCamera**. If your scene has none, pass your own camera to `Start`.
 
+### Record in the Unity editor
+
+To make a video without adding anything to your scene, open **Tools > Camera Recorder > Recorder Window**.
+
+![The Recorder Window](images/window.png)
+
+- **Play and Record** enters Play mode and starts. In Play mode the button is called **Record**.
+- **Record on Play** starts a recording every time you enter Play mode, also while the window is closed.
+- **Camera** is **Automatic** at first: the camera with the tag **MainCamera**, or else the active one on top.
+- The settings are the same as in the Inspector. They belong to you and are not part of your scene or build.
+- **Recordings** lists the files in the folder. **Delete** deletes a file for good.
+- The editor's Pause button pauses the recording, and leaving Play mode finishes the file.
+
+Keep Unity in front while you record. In the background it can run your game at a much lower frame rate, or not draw it at all when other windows cover it. The video then misses frames. The editor uses the encoder of your computer, also when the build target is a phone.
+
 If your scripts have their own assembly definition, add a reference to `SunShine.CameraRecorder`, and to `SunShine.CameraRecorder.UI` for the gallery.
 
 ## 2. Settings

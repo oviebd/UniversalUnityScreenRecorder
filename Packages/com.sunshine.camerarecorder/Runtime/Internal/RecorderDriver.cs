@@ -33,6 +33,24 @@ namespace SunShine.CameraRecorder
             if (s_instance != null) s_instance._recorders.Remove(recorder);
         }
 
+        /// <summary>The Pause button of the Unity editor is on. Always false in a build.</summary>
+        internal static bool EditorPaused { get; private set; }
+
+        internal static void SetEditorPaused(bool paused)
+        {
+            EditorPaused = paused;
+            if (s_instance == null) return;
+            List<CameraRecorder> recorders = s_instance._recorders;
+            for (int i = recorders.Count - 1; i >= 0; i--)
+                if (i < recorders.Count) recorders[i].SetEditorPaused(paused);
+        }
+
+        /// <summary>For the editor while it is paused, when Update is not called.</summary>
+        internal static void PollAll()
+        {
+            if (s_instance != null) s_instance.Update();
+        }
+
         /// <summary>Finishes the files of all recordings. Blocks, see CameraRecorder.FinishNow.</summary>
         internal static void FinishAll(double timeoutSeconds)
         {
