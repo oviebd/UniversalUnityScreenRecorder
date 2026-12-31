@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using Unity.Profiling;
 using UnityEngine;
@@ -24,6 +25,7 @@ namespace SunShine.CameraRecorder
         const int DefaultSampleRate = 48000;
         const float MaxVolume = 2;
         const int PermissionPollMilliseconds = 50;
+        const int FinishPollMilliseconds = 5;
 
         readonly RecorderSettings _settings;
         readonly Func<IRecorderBackend> _createBackend;
@@ -560,6 +562,28 @@ namespace SunShine.CameraRecorder
             GalleryError = error;
             if (error != null) Debug.LogWarning($"[CameraRecorder] The recording is not in the gallery: {error.Message}");
             return true;
+        }
+
+        /// <summary>
+        /// Stops and blocks until the file is finished or the time is over. Only for the editor, when
+        /// Play mode ends and there are no more frames to wait in.
+        /// </summary>
+        internal void FinishNow(double timeoutSeconds)
+        {
+            if (_backend == null) return;
+            bool wasRequested = _stopRequested;
+            Task<string> stop = StopAsync();
+            double deadline = _now() + timeoutSeconds;
+            while (_backend != null && _now() < deadline)
+            {
+                if (_useDriver) GL.Flush(); // the last frames may still be waiting for the GPU
+                Thread.Sleep(FinishPollMilliseconds);
+                Poll();
+            }
+            if (_backend != null)
+                Debug.LogWarning($"[CameraRecorder] The recording was not finished after {timeoutSeconds:0} seconds.");
+            else if (stop.IsFaulted && !wasRequested) // nobody else reports it
+                Debug.LogError($"[CameraRecorder] {stop.Exception.InnerException.Message}");
         }
 
         internal void SetSystemPaused(bool paused)

@@ -19,6 +19,7 @@ namespace SunShine.CameraRecorder.Tests
             public FrameRequest NextRequest = FrameRequest.Accepted;
             public int Submitted;
             public double StoppedAt = -1;
+            public bool CompletesOnStop;
             public bool Disposed;
             public double ClockElapsed = -1;
             public bool ClockRunning;
@@ -54,7 +55,7 @@ namespace SunShine.CameraRecorder.Tests
             public void Stop(double endTimestamp)
             {
                 StoppedAt = endTimestamp;
-                Status.State = BackendState.Finishing;
+                Status.State = CompletesOnStop ? BackendState.Completed : BackendState.Finishing;
             }
 
             public BackendStatus GetStatus() => Status;
@@ -558,6 +559,21 @@ namespace SunShine.CameraRecorder.Tests
             Assert.AreEqual(RecorderErrorCode.Disposed, CodeOf(stop));
             Assert.AreEqual(RecorderErrorCode.Disposed, CodeOf(recorder.StopAsync()));
             Assert.AreEqual(RecorderErrorCode.Disposed, CodeOf(() => recorder.Start(_source)));
+        }
+
+        [Test]
+        public void FinishNowKeepsTheFile()
+        {
+            CameraRecorder recorder = Create();
+            string completed = null;
+            recorder.Completed += path => completed = path;
+            recorder.Start(_source);
+            _backend.CompletesOnStop = true;
+            recorder.FinishNow(1);
+            Assert.AreEqual(_path, completed);
+            Assert.AreEqual(RecorderState.Stopped, recorder.State);
+            recorder.FinishNow(1); // nothing left to do
+            Assert.AreEqual(RecorderState.Stopped, recorder.State);
         }
 
         [Test]

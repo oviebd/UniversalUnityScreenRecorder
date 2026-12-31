@@ -19,6 +19,8 @@
 - Android builds declare the microphone if Microphone Usage Description is filled in, and storage access for Android 8 and 9.
 - Fixed lost frames on phones whose frames come unevenly: a 60 fps recording had only 48 on a Galaxy S21.
 - Fixed Android files that were larger than `VideoBitrate` asks for.
+- Fixed recordings without frames, and so without a file, from the second time in Play mode on when domain reload is off.
+- Leaving Play mode in the editor during a recording now finishes the file. It was deleted before.
 - An example scene, in the Package Manager under Samples.
 - A manual in `Documentation~`, as Markdown and PDF. The README is now a short overview.
 - A native plugin that does not match the C# code now gives a `PluginNotLoaded` error that says so.

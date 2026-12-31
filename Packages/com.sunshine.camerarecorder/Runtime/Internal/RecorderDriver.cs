@@ -19,7 +19,9 @@ namespace SunShine.CameraRecorder
         {
             if (s_instance == null)
             {
-                var host = new GameObject("SSCR Recorder Driver") { hideFlags = HideFlags.HideAndDontSave };
+                // Not HideAndDontSave: in the editor the object would outlive Play mode without its
+                // coroutine, and the next recording would get no frames.
+                var host = new GameObject("SSCR Recorder Driver") { hideFlags = HideFlags.HideInHierarchy };
                 DontDestroyOnLoad(host);
                 s_instance = host.AddComponent<RecorderDriver>();
             }
@@ -29,6 +31,15 @@ namespace SunShine.CameraRecorder
         public static void Remove(CameraRecorder recorder)
         {
             if (s_instance != null) s_instance._recorders.Remove(recorder);
+        }
+
+        /// <summary>Finishes the files of all recordings. Blocks, see CameraRecorder.FinishNow.</summary>
+        internal static void FinishAll(double timeoutSeconds)
+        {
+            if (s_instance == null) return;
+            List<CameraRecorder> recorders = s_instance._recorders;
+            for (int i = recorders.Count - 1; i >= 0; i--)
+                if (i < recorders.Count) recorders[i].FinishNow(timeoutSeconds);
         }
 
         IEnumerator Start()

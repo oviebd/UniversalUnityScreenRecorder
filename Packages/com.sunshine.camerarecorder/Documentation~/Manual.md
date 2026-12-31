@@ -447,3 +447,4 @@ The recorder writes its messages to Unity's log. They start with `[CameraRecorde
 - The recorder does not work with `-batchmode`.
 - At the start, the first picture stands still while the encoder opens: usually less than half a second in the first recording after the app started, and less than a tenth in later ones. Sound and timing are right.
 - Quitting the app during a recording can leave a file that cannot be opened.
+- In the Unity editor, leaving Play mode during a recording finishes the file. The editor waits a moment for it.
