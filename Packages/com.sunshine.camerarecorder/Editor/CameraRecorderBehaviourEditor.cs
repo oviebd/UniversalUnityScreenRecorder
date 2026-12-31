@@ -92,7 +92,7 @@ namespace SunShine.CameraRecorder.Editor
             Header("File");
             Field("Settings.FolderName", "Folder", "Under Application.persistentDataPath. May contain subfolders: Replays/Level 1");
             Field("Settings.FileName", "File Name", "When empty, the date and time. A name that exists gets a number.");
-            Field("Settings.SaveToGallery", "Save to Gallery", "Also copies the file to the user's Movies folder (macOS, Android) or Photos (iOS).");
+            Field("Settings.SaveToGallery", "Save to Gallery", "Also copies the file to the user's Movies folder (macOS, Android), Videos folder (Windows) or Photos (iOS).");
             if (GUILayout.Button("Open Recordings Folder"))
                 OpenFolder(serializedObject.FindProperty("Settings.FolderName").stringValue);
         }

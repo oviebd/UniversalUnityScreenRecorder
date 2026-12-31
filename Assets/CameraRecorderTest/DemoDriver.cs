@@ -35,7 +35,7 @@ namespace SunShine.CameraRecorder.TestApp
             {
                 Screen.sleepTimeout = SleepTimeout.NeverSleep; // the screen turning off ends a recording
                 await Task.Delay(1000);
-                Debug.Log($"SSCR_SCREEN: {Screen.width}x{Screen.height} {Screen.fullScreenMode}");
+                Debug.Log($"SSCR_SCREEN: {Screen.width}x{Screen.height} {Screen.fullScreenMode}, {CameraRecorder.Capabilities}");
                 Screenshot("idle");
                 if (HasFlag("-sscr-look")) await Task.Delay(500);
                 else
@@ -161,7 +161,7 @@ namespace SunShine.CameraRecorder.TestApp
             await Task.Delay(3000);
             GalleryItem[] items = FindObjectsByType<GalleryItem>(FindObjectsSortMode.None);
             Array.Sort(items, (a, b) => a.transform.GetSiblingIndex() - b.transform.GetSiblingIndex());
-            Check(items.Length == 4 && items[0].Path == broken, $"{items.Length} recordings, the newest first");
+            Check(items.Length == 4 && Path.GetFullPath(items[0].Path) == Path.GetFullPath(broken), $"{items.Length} recordings, the newest first");
             Check(Array.TrueForAll(items, item => !item.WaitsForThumbnail), "every thumbnail was tried");
             Check(!items[0].GetComponent<Button>().interactable && items[1].GetComponent<Button>().interactable, "only a broken file cannot be opened");
             var hits = new System.Collections.Generic.List<RaycastResult>();
@@ -238,7 +238,8 @@ namespace SunShine.CameraRecorder.TestApp
                     await Task.Delay(700);
                     Click("Resume");
                 }
-                string expected = i > 0 && !HasFlag("-sscr-no-hevc") ? "Codec: Hevc" : "Codec: H264";
+                bool hasHevc = (CameraRecorder.Capabilities & RecorderCapabilities.Hevc) != 0;
+                string expected = i > 0 && hasHevc && !HasFlag("-sscr-no-hevc") ? "Codec: Hevc" : "Codec: H264";
                 Check(Progress().Contains(expected), expected);
                 await Finished($"codec {i}");
             }

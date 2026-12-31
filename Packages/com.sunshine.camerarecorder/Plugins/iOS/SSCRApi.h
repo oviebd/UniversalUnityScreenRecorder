@@ -150,8 +150,8 @@ SSCR_EXPORT void SSCR_GetStatus(int session, SSCRStatus *status);
 SSCR_EXPORT int SSCR_GetErrorMessage(int session, char *buffer, int capacity);
 
 /// Copies a finished video in the background to where the user looks for videos: the Movies folder on
-/// macOS and Android, Photos on iOS. Never replaces a file. `folder` is made inside, may be empty and
-/// separates with '/'. iOS ignores it.
+/// macOS and Android, Videos on Windows, Photos on iOS. Never replaces a file. `folder` is made inside,
+/// may be empty and separates with '/'. iOS ignores it.
 /// Returns a save id, or 0 when this device cannot do it.
 SSCR_EXPORT int SSCR_SaveToGallery(const char *path, const char *folder);
 

@@ -7,11 +7,11 @@
 - Events `StateChanged`, `Completed` and `Failed`, and `CameraRecorder.ElapsedSeconds`.
 - `CameraRecorderBehaviour` records without code. Its Inspector has every setting, and buttons in Play mode.
 - A prefab with a record button, and menu entries under GameObject > Camera Recorder.
-- macOS, iOS and Android: `RecordMicrophone` records the microphone, alone or mixed with the game's sound. `GameVolume` and
+- `RecordMicrophone` records the microphone, alone or mixed with the game's sound. `GameVolume` and
   `MicrophoneVolume` set the balance, and `RequestMicrophonePermissionAsync` asks the user.
-- macOS, iOS and Android: `RecorderSettings.Codec` can be `Hevc`, for smaller files. Devices without it record H.264, and
+- `RecorderSettings.Codec` can be `Hevc`, for smaller files. Devices without it record H.264, and
   `CameraRecorder.ActualCodec` tells which one was used.
-- `SaveToGallery` copies the finished file to the Movies folder on macOS and Android, and to Photos on iOS.
+- `SaveToGallery` copies the finished file to the Movies folder on macOS and Android, Videos on Windows, and Photos on iOS.
   `CameraRecorder.GalleryPath` and `GalleryError` tell the result.
 - A gallery prefab to watch and delete recordings in the app, and `CameraRecorder.FindRecordings`.
 - `CameraRecorder.Capabilities` tells which optional features work on this device.

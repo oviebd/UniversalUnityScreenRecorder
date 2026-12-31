@@ -28,7 +28,7 @@ You need Unity 2022.3 or newer, with the Built-in Render Pipeline or URP.
 | Android 8 (API 26) or newer | Vulkan or OpenGL ES 3.1 | Experimental: tested on one phone, a Galaxy S21 with Android 15 |
 | Windows 10 or newer, 64-bit | Direct3D 11 | Experimental: tested on one PC, with an NVIDIA GeForce MX150 |
 
-The microphone, HEVC and saving to the gallery work everywhere except on Windows so far. See [Platforms and permissions](#5-platforms-and-permissions).
+What differs between the platforms is in [Platforms and permissions](#5-platforms-and-permissions).
 
 ### Install
 
@@ -189,7 +189,7 @@ settings.Codec = RecorderCodec.Hevc;
 
 ### Save to the gallery
 
-With `SaveToGallery`, the finished file is also copied to where the user looks for videos: on macOS and Android the Movies folder, into a folder named like `FolderName`, and on iOS the Photos app.
+With `SaveToGallery`, the finished file is also copied to where the user looks for videos: on macOS and Android the Movies folder and on Windows the Videos folder, into a folder named like `FolderName`, and on iOS the Photos app.
 
 ```csharp
 settings.SaveToGallery = true;
@@ -341,9 +341,9 @@ If the object is destroyed during a recording, for example by a scene change, th
 | Feature | macOS | iOS | Android | Windows |
 | --- | --- | --- | --- | --- |
 | Picture, game sound, pause, time limit | yes | yes | yes | yes |
-| Microphone | yes | yes | yes | not yet |
-| HEVC | with a hardware encoder | with a hardware encoder | with a hardware encoder | not yet |
-| Save to the gallery | Movies folder | Photos | Movies folder | not yet |
+| Microphone | yes | yes | yes | yes |
+| HEVC | with a hardware encoder | with a hardware encoder | with a hardware encoder | with a hardware encoder |
+| Save to the gallery | Movies folder | Photos | Movies folder | Videos folder |
 
 Where a feature is missing: `RecordMicrophone` makes `Start` throw `NotSupported`. `Hevc` becomes H.264 with a warning. `SaveToGallery` logs a warning, and the recording is kept.
 
@@ -376,6 +376,10 @@ Where a feature is missing: `RecordMicrophone` makes `Start` throw `NotSupported
 
 - **Direct3D 12 is not supported**, and new projects in recent Unity versions use it by default. In **Player Settings > Other Settings**, turn off **Auto Graphics API for Windows** and put **Direct3D11** first. The editor uses the same setting.
 - The graphics card encodes the video if it can. Otherwise Windows does it on the CPU.
+- HEVC needs an encoder in the graphics card that runs the game. Many laptops have two graphics cards, and some small ones, such as the GeForce MX series, have no encoder.
+- Windows 10 plays HEVC only with Microsoft's **HEVC Video Extensions** from the Store. That also applies to the gallery in your game.
+- Windows does not ask for the microphone. If its privacy settings block desktop apps, `RequestMicrophonePermissionAsync` returns false. The player can change that in **Settings > Privacy > Microphone**.
+- If Windows' **Controlled folder access** is on, it can block the copy to the Videos folder. `GalleryError` tells it, and the recording itself is kept.
 - Windows "N" editions need Microsoft's Media Feature Pack.
 - 32-bit Windows and Windows on ARM are not supported.
 

@@ -1,8 +1,9 @@
 #include "SSCRRecorder.h"
 
-#include "SSCRAudioRing.h"
-#include "SSCRAudioTimeline.h"
+#include "SSCRAudioMixer.h"
+#include "SSCRMicrophone.h"
 #include "SSCRMp4Fix.h"
+#include "SSCRText.h"
 
 #include <codecapi.h>
 #include <d3dcompiler.h>
@@ -10,7 +11,6 @@
 #include <mftransform.h>
 
 #include <math.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -44,52 +44,19 @@ const int64_t kAudioStallNs = 250 * kMs;
 const int64_t kAudioStopWaitNs = 100 * kMs;
 const int64_t kMinAudioChunk = 1024;
 
-std::string Format(const char *format, ...) __attribute__((format(printf, 1, 2)));
-std::string Format(const char *format, ...) {
-    char text[512];
-    va_list arguments;
-    va_start(arguments, format);
-    vsnprintf(text, sizeof(text), format, arguments);
-    va_end(arguments);
-    return text;
-}
+std::string Failed(const char *what, HRESULT result) { return SSCRFormat("%s failed (0x%08lx).", what, (unsigned long)result); }
 
-std::string Failed(const char *what, HRESULT result) { return Format("%s failed (0x%08lx).", what, (unsigned long)result); }
-
-std::wstring Wide(const std::string &text) {
-    int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0);
-    std::wstring wide((size_t)length, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), &wide[0], length);
-    return wide;
-}
-
-/// Support aid: writes one line per step to the file named by the environment variable SSCR_LOG.
-void Log(const std::string &text) {
-    static const std::wstring path = [] {
-        wchar_t name[1024];
-        DWORD length = GetEnvironmentVariableW(L"SSCR_LOG", name, 1024);
-        return std::wstring(name, length < 1024 ? length : 0);
-    }();
-    if (path.empty()) return;
-    static std::mutex mutex;
-    std::lock_guard<std::mutex> lock(mutex);
-    FILE *file = _wfopen(path.c_str(), L"a");
-    if (!file) return;
-    fprintf(file, "%10.3f %s\n", (double)SSCRHostNow() / 1e9, text.c_str());
-    fclose(file);
-}
-
-/// Test aid: the environment variable SSCR_SOFTWARE_ENCODER=1 skips the hardware encoder.
-bool WantsSoftwareEncoder() {
+/// Test aids, switched on with the value 1 of an environment variable.
+bool IsSet(const char *variable) {
     char value[4] = "";
-    return GetEnvironmentVariableA("SSCR_SOFTWARE_ENCODER", value, sizeof(value)) == 1 && value[0] == '1';
+    return GetEnvironmentVariableA(variable, value, sizeof(value)) == 1 && value[0] == '1';
 }
-
-/// Test aid: SSCR_BFRAMES=1 lets the encoder use B-frames, as if it ignored our wish.
-bool WantsBFrames() {
-    char value[4] = "";
-    return GetEnvironmentVariableA("SSCR_BFRAMES", value, sizeof(value)) == 1 && value[0] == '1';
-}
+/// Skips the hardware encoder.
+bool WantsSoftwareEncoder() { return IsSet("SSCR_SOFTWARE_ENCODER"); }
+/// Lets the encoder use B-frames, as if it ignored our wish.
+bool WantsBFrames() { return IsSet("SSCR_BFRAMES"); }
+/// Also takes Microsoft's slow HEVC encoder, to test the files on a PC without a better one.
+bool WantsAnyHevcEncoder() { return IsSet("SSCR_ANY_HEVC"); }
 
 void NameThread(const wchar_t *name) {
     // Not in every Windows 10 version.
@@ -112,6 +79,7 @@ struct Api {
     decltype(&::MFCreateDXGIDeviceManager) createDeviceManager;
     decltype(&::MFCreateVideoSampleAllocatorEx) createAllocator;
     decltype(&::MFCreateSinkWriterFromURL) createSinkWriter;
+    decltype(&::MFTEnumEx) findTransforms;
     decltype(&::D3DCompile) compile;
     std::string missing;
 };
@@ -135,6 +103,7 @@ const Api &GetApi() {
         load(L"mfplat.dll", "MFCreateDXGIDeviceManager", &a.createDeviceManager);
         load(L"mfplat.dll", "MFCreateVideoSampleAllocatorEx", &a.createAllocator);
         load(L"mfreadwrite.dll", "MFCreateSinkWriterFromURL", &a.createSinkWriter);
+        load(L"mfplat.dll", "MFTEnumEx", &a.findTransforms);
         load(L"d3dcompiler_47.dll", "D3DCompile", &a.compile);
         return a;
     }();
@@ -192,6 +161,21 @@ HRESULT DescribeInput(IMFMediaType *type, const SSCRConfig &config) {
 
 }  // namespace
 
+void SSCRLog(const std::string &text) {
+    static const std::wstring path = [] {
+        wchar_t name[1024];
+        DWORD length = GetEnvironmentVariableW(L"SSCR_LOG", name, 1024);
+        return std::wstring(name, length < 1024 ? length : 0);
+    }();
+    if (path.empty()) return;
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    FILE *file = _wfopen(path.c_str(), L"a");
+    if (!file) return;
+    fprintf(file, "%10.3f %s\n", (double)SSCRHostNow() / 1e9, text.c_str());
+    fclose(file);
+}
+
 int64_t SSCRHostNow() {
     static const int64_t frequency = [] {
         LARGE_INTEGER value;
@@ -204,13 +188,48 @@ int64_t SSCRHostNow() {
     return now.QuadPart / frequency * kSecond + now.QuadPart % frequency * kSecond / frequency;
 }
 
+bool SSCRHasHevcEncoder(ID3D11Device *device) {
+    const Api &api = GetApi();
+    SSCRCom<IDXGIDevice> dxgi;
+    SSCRCom<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC card = {};
+    if (!api.missing.empty() || FAILED(device->QueryInterface(__uuidof(IDXGIDevice), dxgi.PutVoid())) ||
+        FAILED(dxgi->GetAdapter(adapter.Put())) || FAILED(adapter->GetDesc(&card)))
+        return false;
+    if (FAILED(api.startup(MF_VERSION, MFSTARTUP_LITE))) return false;
+
+    const MFT_REGISTER_TYPE_INFO hevc = {MFMediaType_Video, MFVideoFormat_HEVC};
+    IMFActivate **encoders = nullptr;
+    UINT32 count = 0;
+    bool found = false;
+    // A laptop can have two GPUs, and only the encoder of Unity's GPU can read our textures.
+    const std::wstring vendor = SSCRWide(SSCRFormat("VEN_%04X", card.VendorId));
+    if (SUCCEEDED(api.findTransforms(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, nullptr, &hevc,
+                                     &encoders, &count))) {
+        for (UINT32 i = 0; i < count; i++) {
+            wchar_t name[128] = L"", maker[32] = L"";
+            encoders[i]->GetString(MFT_FRIENDLY_NAME_Attribute, name, 128, nullptr);
+            encoders[i]->GetString(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, maker, 32, nullptr);
+            SSCRLog(SSCRFormat("found HEVC encoder %ls, %ls", name, maker));
+            found |= lstrcmpiW(maker, vendor.c_str()) == 0;
+            encoders[i]->Release();
+        }
+        CoTaskMemFree(encoders);
+    }
+    api.shutdown();
+    return found || WantsAnyHevcEncoder();
+}
+
 SSCRRecorder::SSCRRecorder(const SSCRConfig &config, std::string path, ID3D11Device *unityDevice, ID3D11Resource *source)
-    : _config(config), _path(std::move(path)) {
+    : _config(config), _path(std::move(path)), _codec((SSCRCodec)config.videoCodec) {
     unityDevice->AddRef();
     *_unityDevice.Put() = unityDevice;
     source->AddRef();
     *_source.Put() = source;
-    if (config.recordAudio) _ring = std::make_shared<SSCRAudioRing>((int64_t)config.audioSampleRate * kRingSeconds);
+    // Room for the microphone's rate too, which is known only when it opens.
+    const int64_t capacity = (int64_t)std::max(config.audioSampleRate, 48000) * kRingSeconds;
+    if (config.recordAudio) _gameRing = std::make_shared<SSCRAudioRing>(capacity);
+    if (config.recordMicrophone) _microphoneRing = std::make_shared<SSCRAudioRing>(capacity);
 }
 
 SSCRRecorder::~SSCRRecorder() {
@@ -232,7 +251,7 @@ SSCRRecorder::~SSCRRecorder() {
     ID3D11Device *device = _device.Get();
     device->AddRef();
     _device.Reset();
-    Log(Format("released, %lu references to the device left", device->Release()));
+    SSCRLog(SSCRFormat("released, %lu references to the device left", device->Release()));
 }
 
 void SSCRRecorder::Start() {
@@ -240,7 +259,7 @@ void SSCRRecorder::Start() {
 }
 
 bool SSCRRecorder::Problem(SSCRErrorCode code, const std::string &message) {
-    Log("problem: " + message);
+    SSCRLog("problem: " + message);
     {
         std::lock_guard<std::mutex> lock(_mutex);
         if (_problemCode == SSCRErrorNone) {
@@ -256,7 +275,7 @@ bool SSCRRecorder::DeviceProblem(SSCRErrorCode code, const char *what, HRESULT r
     HRESULT ours = _device ? _device->GetDeviceRemovedReason() : S_OK;
     HRESULT unitys = _unityDevice->GetDeviceRemovedReason();
     if (FAILED(ours) || FAILED(unitys))
-        return Problem(code, Format("The graphics device was lost, for example because its driver was updated or reset (0x%08lx).",
+        return Problem(code, SSCRFormat("The graphics device was lost, for example because its driver was updated or reset (0x%08lx).",
                                     (unsigned long)(FAILED(unitys) ? unitys : ours)));
     return Problem(code, Failed(what, result));
 }
@@ -305,7 +324,7 @@ void SSCRRecorder::EndFrame(int buffer, bool dropped) {
 }
 
 void SSCRRecorder::SetClock(int64_t elapsedNs, bool running) {
-    if (!_ring) return;
+    if (!_gameRing && !_microphoneRing) return;
     std::lock_guard<std::mutex> lock(_mutex);
     _clockMarks.push_back({SSCRHostNow(), elapsedNs, running});
 }
@@ -332,7 +351,7 @@ void SSCRRecorder::Cancel() {
 
 SSCRStatus SSCRRecorder::Status() {
     std::lock_guard<std::mutex> lock(_mutex);
-    return {_state,  _state == SSCRStateFailed ? _problemCode : SSCRErrorNone, SSCRCodecH264,
+    return {_state,  _state == SSCRStateFailed ? _problemCode : SSCRErrorNone, _codec,
             _written, _dropped, _audioWritten, _audioLost, _audioSilent};
 }
 
@@ -435,8 +454,10 @@ void SSCRRecorder::EncodeFrame(const Job &job) {
         std::lock_guard<std::mutex> lock(_mutex);
         last = _lastTimestampNs;
     }
-    // Media Foundation counts in 100 ns.
-    bool usable = job.timestampNs / 100 > last / 100 || last < 0;
+    // The video starts with its first picture, even if earlier ones were lost with an encoder that did
+    // not open. Media Foundation counts in 100 ns.
+    const int64_t timestampNs = last < 0 ? 0 : job.timestampNs;
+    bool usable = timestampNs / 100 > last / 100 || last < 0;
 
     WaitForEncoder();
     SSCRCom<IMFSample> sample;
@@ -456,11 +477,11 @@ void SSCRRecorder::EncodeFrame(const Job &job) {
     if (result != S_OK) usable = DeviceProblem(SSCRErrorEncodingFailed, "Waiting for a copied frame", result);
     if (usable && !_allocator) usable = ReadBack(&sample);
     EndFrame(job.buffer, !usable);
-    if (!usable || !WriteHeldFrame(job.timestampNs)) return;
+    if (!usable || !WriteHeldFrame(timestampNs)) return;
     _held = sample;
-    _heldNs = job.timestampNs;
+    _heldNs = timestampNs;
     std::lock_guard<std::mutex> lock(_mutex);
-    _lastTimestampNs = job.timestampNs;
+    _lastTimestampNs = timestampNs;
 }
 
 /// Frames wait in the Sink Writer, which would accept any number of them.
@@ -574,7 +595,7 @@ bool SSCRRecorder::WriteHeldFrame(int64_t endNs) {
             return true;
         }
     }
-    if (!_early.empty()) Log(Format("%d frames waited for the encoder", (int)_early.size()));
+    if (!_early.empty()) SSCRLog(SSCRFormat("%d frames waited for the encoder", (int)_early.size()));
     for (; !_early.empty(); _early.pop_front())
         if (!WriteSample(_early.front().Get())) return false;
     return WriteSample(sample.Get());
@@ -588,10 +609,10 @@ bool SSCRRecorder::WriteSample(IMFSample *sample) {
     std::lock_guard<std::mutex> lock(_mutex);
     if (++_written == 1) {
         _firstNs = time * 100;
-        Log("first video frame written");
+        SSCRLog("first video frame written");
     } else if (_written == 2) {
         _secondNs = time * 100;
-        Log(Format("second video frame written, recorded at %.4f s", (double)_secondNs / 1e9));
+        SSCRLog(SSCRFormat("second video frame written, recorded at %.4f s", (double)_secondNs / 1e9));
     }
     return true;
 }
@@ -605,7 +626,7 @@ void SSCRRecorder::RunWriter() {
     bool started = false;
     if (!api.missing.empty()) {
         Problem(SSCRErrorEncoderSetupFailed,
-                Format("Windows' media features are missing (%s). On Windows N editions, install the Media Feature Pack.",
+                SSCRFormat("Windows' media features are missing (%s). On Windows N editions, install the Media Feature Pack.",
                        api.missing.c_str()));
     } else {
         HRESULT result = api.startup(MF_VERSION, MFSTARTUP_LITE);
@@ -614,40 +635,18 @@ void SSCRRecorder::RunWriter() {
     }
 
     std::thread video;
-    if (started && OpenDevice() && OpenBuffers() && OpenConverter() && !Ended()) {
-        std::string hardware = WantsSoftwareEncoder() ? "skipped" : OpenHardwareFrames();
-        if (hardware.empty()) {
-            // Opening the encoder takes long, so frames are accepted and converted meanwhile.
-            Log("accepting frames");
-            video = std::thread([this] { RunVideo(); });
-            hardware = OpenSinkWriter(true);
-        }
-        std::string problem = hardware;
-        if (!problem.empty()) {
-            Log("hardware encoder: " + hardware);
-            if (video.joinable()) {
-                SetFlag(&_discardEarly, true);
-                video.join();
-                SetFlag(&_discardEarly, false);
-            }
-            CloseSinkWriter();
-            if (_createdFile) DeleteFileW(Wide(_path).c_str());
-            _createdFile = false;
-            if (!Ended()) problem = OpenSinkWriter(false);
-        }
-        if (problem.empty()) {
-            Log(hardware.empty() ? "recording with GPU frames" : "recording with the software encoder");
-            SetFlag(&_encoderReady, true);
-            if (!video.joinable()) video = std::thread([this] { RunVideo(); });
-            WriteUntilDone();
-        } else {
-            Problem(SSCRErrorEncoderSetupFailed, Format("The encoder could not be opened. %s", problem.c_str()));
-        }
+    if (started && OpenDevice() && OpenBuffers() && OpenConverter() && !Ended() && OpenEncoder(&video)) {
+        // Opening it takes a moment, so the microphone joins a recording that already runs.
+        if (_microphoneRing)
+            _microphone = std::make_unique<SSCRMicrophone>(
+                _microphoneRing, [this](SSCRErrorCode code, const std::string &problem) { Problem(code, problem); });
+        WriteUntilDone();
     }
+    _microphone.reset();
     if (video.joinable()) video.join();
 
     if (_writer && !Ended()) {
-        Log("finishing the file");
+        SSCRLog("finishing the file");
         HRESULT result = _writer->Finalize();
         if (FAILED(result))
             DeviceProblem(SSCRErrorEncodingFailed, "Completing the file (the disk may be full)", result);
@@ -659,7 +658,7 @@ void SSCRRecorder::RunWriter() {
         std::lock_guard<std::mutex> lock(_mutex);
         keep = _state != SSCRStateCancelled && _problemCode == SSCRErrorNone;
     }
-    if (!keep && _createdFile) DeleteFileW(Wide(_path).c_str());
+    if (!keep && _createdFile) DeleteFileW(SSCRWide(_path).c_str());
     if (keep) CorrectFile();
     for (Buffer &buffer : _buffers) {
         buffer.mutex.Reset();
@@ -668,10 +667,56 @@ void SSCRRecorder::RunWriter() {
     if (_context) _context->ClearState();
     if (started) api.shutdown();
     CoUninitialize();
-    Log(keep ? "completed" : "not kept");
+    SSCRLog(keep ? "completed" : "not kept");
     std::lock_guard<std::mutex> lock(_mutex);
     if (_state == SSCRStateCancelled) return;
     _state = keep ? SSCRStateCompleted : SSCRStateFailed;
+}
+
+bool SSCRRecorder::OpenEncoder(std::thread *video) {
+    struct Choice {
+        SSCRCodec codec;
+        bool hardware;
+        const char *name;
+    };
+    const Choice choices[] = {
+        {SSCRCodecHevc, true, "the HEVC encoder of the graphics card"},
+        {SSCRCodecH264, true, "GPU frames"},
+        {SSCRCodecH264, false, "the software encoder"},
+    };
+    std::string problem;
+    for (const Choice &choice : choices) {
+        if (choice.codec == SSCRCodecHevc && _config.videoCodec != SSCRCodecHevc) continue;
+        if (choice.hardware && WantsSoftwareEncoder()) continue;
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _codec = choice.codec;  // C# tells the developer when it is not the wanted one
+        }
+        problem = choice.hardware ? OpenHardwareFrames() : "";
+        if (problem.empty()) {
+            // Opening a hardware encoder takes long, so frames are accepted and converted meanwhile.
+            if (choice.hardware) *video = std::thread([this] { RunVideo(); });
+            problem = OpenSinkWriter(choice.hardware);
+        }
+        if (problem.empty()) {
+            SSCRLog(std::string("recording with ") + choice.name);
+            SetFlag(&_encoderReady, true);
+            if (!video->joinable()) *video = std::thread([this] { RunVideo(); });
+            return true;
+        }
+
+        SSCRLog(std::string(choice.name) + ": " + problem);
+        if (video->joinable()) {
+            SetFlag(&_discardEarly, true);
+            video->join();
+            SetFlag(&_discardEarly, false);
+        }
+        CloseSinkWriter();
+        if (_createdFile) DeleteFileW(SSCRWide(_path).c_str());
+        _createdFile = false;
+        if (Ended()) return false;
+    }
+    return Problem(SSCRErrorEncoderSetupFailed, SSCRFormat("The encoder could not be opened. %s", problem.c_str()));
 }
 
 /// Our own device on the GPU that Unity uses.
@@ -683,7 +728,7 @@ bool SSCRRecorder::OpenDevice() {
     if (FAILED(result)) return Problem(SSCRErrorEncoderSetupFailed, Failed("Finding the graphics card", result));
     DXGI_ADAPTER_DESC description = {};
     adapter->GetDesc(&description);
-    Log(Format("graphics card %ls, vendor 0x%04x", description.Description, description.VendorId));
+    SSCRLog(SSCRFormat("graphics card %ls, vendor 0x%04x", description.Description, description.VendorId));
 
     const UINT flags[] = {D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_CREATE_DEVICE_BGRA_SUPPORT};
     for (UINT flag : flags) {
@@ -707,7 +752,7 @@ bool SSCRRecorder::OpenBuffers() {
                         description.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
     if (!isBgra || description.SampleDesc.Count != 1 || description.Width != (UINT)_config.width ||
         description.Height != (UINT)_config.height)
-        return Problem(SSCRErrorUnsupportedTexture, Format("Unexpected source texture: %ux%u, format %d, %u samples.",
+        return Problem(SSCRErrorUnsupportedTexture, SSCRFormat("Unexpected source texture: %ux%u, format %d, %u samples.",
                                                            description.Width, description.Height, (int)description.Format,
                                                            description.SampleDesc.Count));
 
@@ -742,7 +787,7 @@ bool SSCRRecorder::OpenConverter() {
         if (SUCCEEDED(result))
             result = GetApi().compile(kShaders, strlen(kShaders), "SSCR", nullptr, nullptr, entry, target,
                                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code->Put(), errors.Put());
-        if (errors) Log(std::string("shader: ") + (const char *)errors->GetBufferPointer());
+        if (errors) SSCRLog(std::string("shader: ") + (const char *)errors->GetBufferPointer());
     };
     SSCRCom<ID3DBlob> vertex, luma, chroma;
     compile("VertexMain", "vs_4_0", &vertex);
@@ -795,7 +840,7 @@ std::string SSCRRecorder::OpenHardwareFrames() {
 std::string SSCRRecorder::OpenSinkWriter(bool hardware) {
     const Api &api = GetApi();
     // Refuses a file that exists, also when it was created after C# looked.
-    HRESULT result = api.createFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_FAIL_IF_EXIST, MF_FILEFLAGS_NONE, Wide(_path).c_str(), _file.Put());
+    HRESULT result = api.createFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_FAIL_IF_EXIST, MF_FILEFLAGS_NONE, SSCRWide(_path).c_str(), _file.Put());
     if (FAILED(result)) return Failed("Creating the file", result);
     _createdFile = true;
 
@@ -810,7 +855,7 @@ std::string SSCRRecorder::OpenSinkWriter(bool hardware) {
     if (FAILED(result)) return Failed("Creating the MP4 writer", result);
 
     std::string problem = OpenVideoStream(hardware);
-    if (problem.empty() && _ring) problem = OpenAudioStream();
+    if (problem.empty() && (_gameRing || _microphoneRing)) problem = OpenAudioStream();
     if (!problem.empty()) return problem;
     result = _writer->BeginWriting();
     return FAILED(result) ? Failed("Starting the encoders", result) : "";
@@ -818,15 +863,18 @@ std::string SSCRRecorder::OpenSinkWriter(bool hardware) {
 
 std::string SSCRRecorder::OpenVideoStream(bool hardware) {
     const Api &api = GetApi();
+    const bool hevc = _codec == SSCRCodecHevc;  // only this thread changes it
+    const char *name = hevc ? "HEVC" : "H.264";
+    const int32_t bitrate = hevc ? SSCRHevcBitrate(_config.videoBitrate) : _config.videoBitrate;
     const UINT32 keyFrames = (UINT32)_config.frameRate * 2;
     SSCRCom<IMFMediaType> output, input;
     HRESULT result = api.createMediaType(output.Put());
-    if (SUCCEEDED(result)) result = DescribeVideo(output.Get(), MFVideoFormat_H264, _config);
-    if (SUCCEEDED(result)) result = output->SetUINT32(MF_MT_AVG_BITRATE, (UINT32)_config.videoBitrate);
-    if (SUCCEEDED(result)) result = output->SetUINT32(MF_MT_MPEG2_PROFILE, 100);  // High
+    if (SUCCEEDED(result)) result = DescribeVideo(output.Get(), hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264, _config);
+    if (SUCCEEDED(result)) result = output->SetUINT32(MF_MT_AVG_BITRATE, (UINT32)bitrate);
+    if (SUCCEEDED(result)) result = output->SetUINT32(MF_MT_MPEG2_PROFILE, hevc ? (UINT32)eAVEncH265VProfile_Main_420_8 : (UINT32)eAVEncH264VProfile_High);
     if (SUCCEEDED(result)) result = output->SetUINT32(MF_MT_MAX_KEYFRAME_SPACING, keyFrames);
     if (SUCCEEDED(result)) result = _writer->AddStream(output.Get(), &_videoStream);
-    if (FAILED(result)) return Failed("Adding the H.264 track", result);
+    if (FAILED(result)) return Failed(hevc ? "Adding the HEVC track" : "Adding the H.264 track", result);
 
     result = api.createMediaType(input.Put());
     if (SUCCEEDED(result)) result = DescribeInput(input.Get(), _config);
@@ -839,13 +887,14 @@ std::string SSCRRecorder::OpenVideoStream(bool hardware) {
     result = _writer->SetInputMediaType(_videoStream, input.Get(), encoder.Get());
     if (FAILED(result)) {
         // Some encoders reject these options. CorrectFile handles B-frames then.
-        Log(Failed("Opening the encoder with options", result));
+        SSCRLog(Failed("Opening the encoder with options", result));
         result = _writer->SetInputMediaType(_videoStream, input.Get(), nullptr);
     }
     if (FAILED(result))
-        return Format("The H.264 encoder does not accept %dx%d at %d fps and %d bit/s (0x%08lx).", _config.width, _config.height,
-                      _config.frameRate, _config.videoBitrate, (unsigned long)result);
+        return SSCRFormat("The %s encoder does not accept %dx%d at %d fps and %d bit/s (0x%08lx).", name, _config.width, _config.height,
+                      _config.frameRate, bitrate, (unsigned long)result);
 
+    if (hevc && !WantsAnyHevcEncoder() && !UsesHardware()) return "Windows chose a software encoder for HEVC, which is too slow.";
     if (hardware) return "";
     const DXGI_FORMAT formats[] = {DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM};
     for (int i = 0; i < 2 && SUCCEEDED(result); i++) {
@@ -865,11 +914,29 @@ std::string SSCRRecorder::OpenVideoStream(bool hardware) {
     return FAILED(result) ? Failed("Creating textures for the software encoder", result) : "";
 }
 
+bool SSCRRecorder::UsesHardware() {
+    SSCRCom<IMFSinkWriterEx> writer;
+    if (FAILED(_writer->QueryInterface(__uuidof(IMFSinkWriterEx), writer.PutVoid()))) return true;  // cannot be told
+    for (DWORD i = 0;; i++) {
+        GUID category = {};
+        SSCRCom<IMFTransform> transform;
+        SSCRCom<IMFAttributes> attributes;
+        if (FAILED(writer->GetTransformForStream(_videoStream, i, &category, transform.Put()))) return false;
+        if (category != MFT_CATEGORY_VIDEO_ENCODER) continue;
+        // Every hardware encoder works asynchronously, and Microsoft's own do not.
+        UINT32 async = 0;
+        return SUCCEEDED(transform->GetAttributes(attributes.Put())) && attributes &&
+               SUCCEEDED(attributes->GetUINT32(MF_TRANSFORM_ASYNC, &async)) && async;
+    }
+}
+
 std::string SSCRRecorder::OpenAudioStream() {
     const Api &api = GetApi();
-    // Same rates as on the other platforms. The timeline converts other rates.
+    // Same rates as on the other platforms. The mixer converts other rates.
     _audioRate = _config.audioSampleRate == 44100 ? 44100 : 48000;
-    _timeline = std::make_unique<SSCRAudioTimeline>(_audioRate);
+    _mixer = std::make_unique<SSCRAudioMixer>(_audioRate);
+    if (_gameRing) _mixer->AddSource(_gameRing, _config.gameVolume);
+    if (_microphoneRing) _mixer->AddSource(_microphoneRing, _config.microphoneVolume);
 
     SSCRCom<IMFMediaType> types[2];
     HRESULT result = S_OK;
@@ -887,7 +954,7 @@ std::string SSCRRecorder::OpenAudioStream() {
     if (SUCCEEDED(result)) result = types[1]->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
     if (SUCCEEDED(result)) result = _writer->AddStream(types[0].Get(), &_audioStream);
     if (SUCCEEDED(result)) result = _writer->SetInputMediaType(_audioStream, types[1].Get(), nullptr);
-    return FAILED(result) ? Format("The AAC encoder does not accept %d Hz and %d bit/s (0x%08lx).", _audioRate,
+    return FAILED(result) ? SSCRFormat("The AAC encoder does not accept %d Hz and %d bit/s (0x%08lx).", _audioRate,
                                    _config.audioBitrate, (unsigned long)result)
                           : "";
 }
@@ -900,7 +967,7 @@ void SSCRRecorder::CloseSinkWriter() {
     _allocator.Reset();
     _deviceManager.Reset();
     for (Plane &plane : _planes) plane = Plane();
-    _timeline.reset();
+    _mixer.reset();
 }
 
 /// Adds the color label and removes a delay of the pictures, see SSCRMp4Fix. A file that cannot be
@@ -910,9 +977,9 @@ void SSCRRecorder::CorrectFile() {
     // A virus scanner may hold a new file for a moment.
     for (int i = 0; i < 20 && file == INVALID_HANDLE_VALUE; i++) {
         if (i > 0) Sleep(25);
-        file = CreateFileW(Wide(_path).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        file = CreateFileW(SSCRWide(_path).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     }
-    if (file == INVALID_HANDLE_VALUE) return Log(Format("correcting the file: cannot open it (%lu)", GetLastError()));
+    if (file == INVALID_HANDLE_VALUE) return SSCRLog(SSCRFormat("correcting the file: cannot open it (%lu)", GetLastError()));
 
     auto seek = [file](int64_t at) {
         LARGE_INTEGER position;
@@ -963,11 +1030,11 @@ void SSCRRecorder::CorrectFile() {
             } else {
                 outcome = write(at, data.data(), old) ? "done" : "cannot write";
             }
-            Log(Format("pictures moved by %.1f ms, color label %s", (double)-fix.ShiftNs() / 1e6, fix.Labelled() ? "added" : "not added"));
+            SSCRLog(SSCRFormat("pictures moved by %.1f ms, color label %s", (double)-fix.ShiftNs() / 1e6, fix.Labelled() ? "added" : "not added"));
         }
     }
     CloseHandle(file);
-    Log(std::string("correcting the file: ") + outcome);
+    SSCRLog(std::string("correcting the file: ") + outcome);
 }
 
 /// The sound is written here. The video thread writes the pictures.
@@ -976,12 +1043,12 @@ void SSCRRecorder::WriteUntilDone() {
         int64_t stopHostNs, endNs;
         {
             std::unique_lock<std::mutex> lock(_mutex);
-            _changed.wait_for(lock, std::chrono::milliseconds(_ring && !_videoDone ? 10 : 20));
+            _changed.wait_for(lock, std::chrono::milliseconds(_mixer && !_videoDone ? 10 : 20));
             if (_state == SSCRStateCancelled || _problemCode != SSCRErrorNone) return;
             stopHostNs = _stopHostNs;
             endNs = _videoDone ? _endNs : -1;
         }
-        if (!_ring) {
+        if (!_mixer) {
             if (endNs >= 0) return;
             continue;
         }
@@ -996,10 +1063,8 @@ void SSCRRecorder::CollectAudio(int64_t untilNs) {
         std::lock_guard<std::mutex> lock(_mutex);
         marks.swap(_clockMarks);
     }
-    for (const ClockMark &mark : marks) _timeline->SetClock(mark.hostNs, mark.elapsedNs, mark.running);
-    SSCRAudioBlock block;
-    while (_ring->Read(untilNs, &block, &_audioBlock))
-        _timeline->AddBlock(_audioBlock.data(), block.frames, block.sampleRate, block.arrivalNs, block.position);
+    for (const ClockMark &mark : marks) _mixer->SetClock(mark.hostNs, mark.elapsedNs, mark.running);
+    _mixer->Collect(untilNs);
 }
 
 void SSCRRecorder::WriteAudio() {
@@ -1007,14 +1072,14 @@ void SSCRRecorder::WriteAudio() {
     if (_audioFinished || now < _nextAudioNs) return;
     _nextAudioNs = now + kAudioIntervalNs;
     CollectAudio(now - kAudioDelayNs);
-    if (now - _timeline->Position() > kAudioStallNs) _timeline->SilenceUntil(now - kAudioStallNs / 2);
+    _mixer->FillStalls(now, kAudioStallNs);
     FeedAudio(kMinAudioChunk);
 }
 
 bool SSCRRecorder::FeedAudio(int64_t minimum) {
     const Api &api = GetApi();
-    while (_timeline->ReadyFrames() >= minimum && _timeline->ReadyFrames() > 0) {
-        int64_t frames = std::min<int64_t>(_timeline->ReadyFrames(), _audioRate / 10);
+    while (_mixer->ReadyFrames() >= minimum && _mixer->ReadyFrames() > 0) {
+        int64_t frames = std::min<int64_t>(_mixer->ReadyFrames(), _audioRate / 10);
         const DWORD size = (DWORD)(frames * 2 * (int64_t)sizeof(int16_t));
         SSCRCom<IMFMediaBuffer> buffer;
         SSCRCom<IMFSample> sample;
@@ -1023,7 +1088,7 @@ bool SSCRRecorder::FeedAudio(int64_t minimum) {
         if (SUCCEEDED(result)) result = buffer->Lock(&bytes, nullptr, nullptr);
         if (SUCCEEDED(result)) {
             auto *out = reinterpret_cast<int16_t *>(bytes);
-            const float *in = _timeline->Ready();
+            const float *in = _mixer->Take(frames);
             for (int64_t i = 0; i < frames * 2; i++)
                 out[i] = (int16_t)lrintf(std::max(-1.0f, std::min(1.0f, in[i])) * 32767.0f);
             buffer->Unlock();
@@ -1036,13 +1101,12 @@ bool SSCRRecorder::FeedAudio(int64_t minimum) {
         if (SUCCEEDED(result)) result = sample->SetSampleDuration(end - start);
         if (SUCCEEDED(result)) result = _writer->WriteSample(_audioStream, sample.Get());
         if (FAILED(result)) return Problem(SSCRErrorEncodingFailed, Failed("Encoding sound", result));
-        _timeline->Consume(frames);
         _audioPosition += frames;
     }
     std::lock_guard<std::mutex> lock(_mutex);
     _audioWritten = _audioPosition;
-    _audioLost = _ring->LostFrames();
-    _audioSilent = _timeline->SilentFrames();
+    _audioLost = _mixer->LostFrames();
+    _audioSilent = _mixer->SilentFrames();
     return true;
 }
 
@@ -1051,8 +1115,8 @@ bool SSCRRecorder::FeedAudio(int64_t minimum) {
 bool SSCRRecorder::FinishAudio(int64_t stopHostNs, int64_t endNs) {
     if (!_audioFinished) {
         CollectAudio(stopHostNs);
-        if (_timeline->Position() < stopHostNs && SSCRHostNow() < stopHostNs + kAudioStopWaitNs) return false;
-        _timeline->Finish(endNs);
+        if (_mixer->Position() < stopHostNs && SSCRHostNow() < stopHostNs + kAudioStopWaitNs) return false;
+        _mixer->Finish(endNs);
         _audioFinished = true;
     }
     FeedAudio(1);

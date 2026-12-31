@@ -23,7 +23,7 @@ namespace SunShine.CameraRecorder
 
         static partial void AdjustConfig(ref NativeApi.Config config)
         {
-            if (config.RecordAudio != 0) config.AudioBitrate = NearestAudioBitrate(config.AudioBitrate);
+            if (config.RecordAudio != 0 || config.RecordMicrophone != 0) config.AudioBitrate = NearestAudioBitrate(config.AudioBitrate);
         }
 
         /// <summary>Windows' AAC encoder has only four bitrates.</summary>

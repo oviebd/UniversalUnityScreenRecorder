@@ -15,46 +15,24 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "SSCRApi.h"
+#include "SSCRCom.h"
 
+class SSCRAudioMixer;
 class SSCRAudioRing;
-class SSCRAudioTimeline;
-
-/// Owns one reference to a COM object.
-template <class T>
-class SSCRCom {
-public:
-    SSCRCom() = default;
-    SSCRCom(const SSCRCom &other) : _object(other._object) {
-        if (_object) _object->AddRef();
-    }
-    SSCRCom &operator=(SSCRCom other) {
-        std::swap(_object, other._object);
-        return *this;
-    }
-    ~SSCRCom() { Reset(); }
-    void Reset() {
-        T *object = _object;
-        _object = nullptr;
-        if (object) object->Release();
-    }
-    T *Get() const { return _object; }
-    T *operator->() const { return _object; }
-    explicit operator bool() const { return _object != nullptr; }
-    /// For functions that return an object. Releases the old one.
-    T **Put() {
-        Reset();
-        return &_object;
-    }
-    void **PutVoid() { return reinterpret_cast<void **>(Put()); }
-
-private:
-    T *_object = nullptr;
-};
+class SSCRMicrophone;
 
 int64_t SSCRHostNow();
+
+/// Support aid: writes one line per step to the file named by the environment variable SSCR_LOG.
+void SSCRLog(const std::string &text);
+
+/// Whether the maker of this GPU has installed an HEVC encoder. A software encoder does not count,
+/// because it is too slow to record a game. Asks Windows, so keep the answer.
+bool SSCRHasHevcEncoder(ID3D11Device *device);
 
 /// One recording. A texture is reserved on the main thread and filled on Unity's render thread. The
 /// video thread, which has its own Direct3D device, converts it and passes it to the Sink Writer.
@@ -76,8 +54,8 @@ public:
     /// Render thread. `unityDevice` is Unity's current device.
     void CopyFrame(int buffer, int64_t timestampNs, ID3D11Device *unityDevice);
 
-    /// Null when audio is not recorded.
-    std::shared_ptr<SSCRAudioRing> AudioRing() const { return _ring; }
+    /// Null when the game's sound is not recorded.
+    std::shared_ptr<SSCRAudioRing> GameRing() const { return _gameRing; }
     void SetClock(int64_t elapsedNs, bool running);
 
     void Stop(int64_t endNs);
@@ -110,6 +88,8 @@ private:
 
     // Writer thread.
     void RunWriter();
+    /// Opens the best encoder that works, and starts the video thread. False when there is none.
+    bool OpenEncoder(std::thread *video);
     bool OpenDevice();
     bool OpenBuffers();
     bool OpenConverter();
@@ -117,6 +97,7 @@ private:
     std::string OpenHardwareFrames();
     std::string OpenSinkWriter(bool hardware);
     std::string OpenVideoStream(bool hardware);
+    bool UsesHardware();
     std::string OpenAudioStream();
     void CloseSinkWriter();
     void CorrectFile();
@@ -149,7 +130,9 @@ private:
     const std::string _path;
     SSCRCom<ID3D11Device> _unityDevice;
     SSCRCom<ID3D11Resource> _source;
-    std::shared_ptr<SSCRAudioRing> _ring;
+    // Null when that sound is not recorded.
+    std::shared_ptr<SSCRAudioRing> _gameRing;
+    std::shared_ptr<SSCRAudioRing> _microphoneRing;
 
     std::mutex _mutex;
     std::condition_variable _changed;
@@ -157,6 +140,7 @@ private:
     SSCRState _state = SSCRStateStarting;
     SSCRErrorCode _problemCode = SSCRErrorNone;
     std::string _problem;
+    SSCRCodec _codec;
     std::deque<Job> _jobs;
     std::vector<ClockMark> _clockMarks;
     int _inFlight = 0;
@@ -205,8 +189,8 @@ private:
     SSCRCom<IMFByteStream> _file;
     bool _createdFile = false;
     int _audioRate = 0;
-    std::unique_ptr<SSCRAudioTimeline> _timeline;
-    std::vector<float> _audioBlock;
+    std::unique_ptr<SSCRAudioMixer> _mixer;
+    std::unique_ptr<SSCRMicrophone> _microphone;
     int64_t _audioPosition = 0;
     int64_t _nextAudioNs = 0;
     bool _audioFinished = false;
