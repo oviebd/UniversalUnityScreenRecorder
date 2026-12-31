@@ -91,7 +91,9 @@ To make a video without adding anything to your scene, open **Tools > Camera Rec
 - **Record on Play** starts a recording every time you enter Play mode, also while the window is closed.
 - **Camera** is **Automatic** at first: the camera with the tag **MainCamera**, or else the active one on top.
 - The settings are the same as in the Inspector. They belong to you and are not part of your scene or build.
-- **Recordings** lists the files in the folder. **Delete** deletes a file for good.
+- The panel on top shows the state, the time and the number of frames. **Written** frames are in the file. **Dropped** means that the encoder was too slow, and **Missed** that the game ran slower than the recording.
+- **Recordings** lists the files in the folder. The buttons of a file play it, show it in Finder or Explorer, and delete it for good. The folder button in the title opens the folder.
+- Click a title to close or open its part.
 - The editor's Pause button pauses the recording, and leaving Play mode finishes the file.
 
 Keep Unity in front while you record. In the background it can run your game at a much lower frame rate, or not draw it at all when other windows cover it. The video then misses frames. The editor uses the encoder of your computer, also when the build target is a phone.
@@ -106,7 +108,7 @@ The Inspector and `RecorderSettings` have the same settings.
 
 | In code | In the Inspector | Default | Meaning |
 | --- | --- | --- | --- |
-| `Width`, `Height` | Full Width, Full Height | 1920, 1080 | Size of the video in pixels. Odd numbers are rounded down |
+| `Width`, `Height` | Full Size, or Size with **Custom** | 1920, 1080 | Size of the video in pixels. Odd numbers are rounded down |
 | `FrameRate` | Frames per Second | 30 | 1 to 240. The game must run at least this fast |
 | `VideoBitrate` | Video Bitrate | 8,000,000 | Bits per second with H.264. HEVC uses 75% of it |
 | `Codec` | Codec | `H264` | `H264` or `Hevc` |

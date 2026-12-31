@@ -28,7 +28,9 @@ namespace SunShine.CameraRecorder.Editor
         /// <param name="result">The settings after the preset was applied, or null to not show them.</param>
         public void DrawVideo(RecorderSettings result)
         {
-            Header("Video");
+            using var section = new RecorderGUI.Section("Video", "VideoClip Icon");
+            if (!section.IsOpen) return;
+
             SerializedProperty usePreset = _object.FindProperty("UsePreset");
             SerializedProperty quality = _object.FindProperty("Quality");
             bool mixed = usePreset.hasMultipleDifferentValues || quality.hasMultipleDifferentValues;
@@ -45,8 +47,7 @@ namespace SunShine.CameraRecorder.Editor
             EditorGUI.showMixedValue = false;
 
             bool preset = usePreset.boolValue;
-            Field("Settings.Width", preset ? "Full Width" : "Width", "In pixels. Low and Medium record a smaller picture.");
-            Field("Settings.Height", preset ? "Full Height" : "Height", "In pixels. Low and Medium record a smaller picture.");
+            DrawSize(preset);
             if (!preset || mixed)
             {
                 Field("Settings.FrameRate", "Frames per Second", "The game must run at least this fast.");
@@ -54,17 +55,42 @@ namespace SunShine.CameraRecorder.Editor
             }
             else if (result != null)
             {
-                EditorGUILayout.LabelField(" ", $"{result.Width} x {result.Height}, {result.FrameRate} fps, " +
-                                                $"{result.VideoBitrate * (result.Codec == RecorderCodec.Hevc ? 0.75 : 1) / 1e6:0.0} Mbit/s", EditorStyles.miniLabel);
+                Rect line = EditorGUILayout.GetControlRect(false, 16);
+                line.xMin += EditorGUIUtility.labelWidth + 2;
+                RecorderGUI.Subtitle(line, Describe(result, result.Codec));
             }
             Field("Settings.Codec", "Codec", "HEVC makes smaller files, but not every device can play them. " +
                                              "Where it cannot be recorded, the video becomes H.264.");
-            Field("Settings.MaxDurationSeconds", "Time Limit", "Seconds, without pauses. 0 means no limit.");
+            Field("Settings.MaxDurationSeconds", "Time Limit", "Seconds, without pauses. 0 means no limit.", "s");
         }
 
-        public void DrawSound()
+        /// <summary>Size, frame rate and bitrate: 1920 × 1080 · 30 fps · 10.5 Mbit/s</summary>
+        internal static string Describe(RecorderSettings settings, RecorderCodec codec) =>
+            $"{settings.Width} × {settings.Height}  ·  {settings.FrameRate} fps  ·  " +
+            $"{settings.VideoBitrate * (codec == RecorderCodec.Hevc ? 0.75 : 1) / 1e6:0.0} Mbit/s";
+
+        // Width and height in one line.
+        void DrawSize(bool preset)
         {
-            Header("Sound");
+            Rect line = EditorGUILayout.GetControlRect();
+            Rect fields = EditorGUI.PrefixLabel(line, new GUIContent(preset ? "Full Size" : "Size",
+                "Width and height in pixels. Low and Medium record a smaller picture."));
+            const float gap = 18;
+            float width = (fields.width - gap) / 2;
+            int indent = EditorGUI.indentLevel;
+            EditorGUI.indentLevel = 0;
+            EditorGUI.PropertyField(new Rect(fields.x, fields.y, width, fields.height), _object.FindProperty("Settings.Width"), GUIContent.none);
+            RecorderGUI.Subtitle(new Rect(fields.x + width, fields.y, gap, fields.height), "×", TextAnchor.MiddleCenter);
+            EditorGUI.PropertyField(new Rect(fields.xMax - width, fields.y, width, fields.height), _object.FindProperty("Settings.Height"), GUIContent.none);
+            EditorGUI.indentLevel = indent;
+        }
+
+        /// <param name="buildNeedsDescription">Warns when builds would not get the microphone.</param>
+        public void DrawSound(bool buildNeedsDescription = false)
+        {
+            using var section = new RecorderGUI.Section("Sound", "AudioSource Icon");
+            if (!section.IsOpen) return;
+
             Field("Settings.RecordAudio", "Record Game Sound", "Records what the active AudioListener hears.");
             bool game = _object.FindProperty("Settings.RecordAudio").boolValue;
             if (game) Volume("Settings.GameVolume", "Game Volume");
@@ -73,28 +99,42 @@ namespace SunShine.CameraRecorder.Editor
             if (microphone) Volume("Settings.MicrophoneVolume", "Microphone Volume");
             if (!_object.FindProperty("UsePreset").boolValue && (game || microphone))
                 Field("Settings.AudioBitrate", "Sound Bitrate", "Bits per second.");
+            if (microphone && buildNeedsDescription && string.IsNullOrEmpty(PlayerSettings.iOS.microphoneUsageDescription))
+                EditorGUILayout.HelpBox("Builds need Microphone Usage Description in the Player Settings. Without it " +
+                                        "the system does not allow the microphone.", MessageType.Warning);
         }
 
-        public void DrawFile()
+        /// <param name="folderButton">Adds a button that opens the folder.</param>
+        public void DrawFile(bool folderButton)
         {
-            Header("File");
+            using var section = new RecorderGUI.Section("File", "Folder Icon");
+            if (!section.IsOpen) return;
+
             Field("Settings.FolderName", "Folder", "Under Application.persistentDataPath. May contain subfolders: Replays/Level 1");
             Field("Settings.FileName", "File Name", "When empty, the date and time. A name that exists gets a number.");
             Field("Settings.SaveToGallery", "Save to Gallery", "Also copies the file to the user's Movies folder (macOS, Android), Videos folder (Windows) or Photos (iOS).");
-            if (GUILayout.Button("Open Recordings Folder"))
+            if (!folderButton) return;
+            GUILayout.Space(4);
+            if (GUILayout.Button("Open Recordings Folder", GUILayout.Height(24)))
                 CameraRecorderBehaviourEditor.OpenFolder(_object.FindProperty("Settings.FolderName").stringValue);
         }
 
         void Volume(string property, string label) =>
             EditorGUILayout.Slider(_object.FindProperty(property), 0, 2, new GUIContent(label, "Only in the file. 1 is unchanged."));
 
-        public void Field(string property, string label, string tooltip) =>
-            EditorGUILayout.PropertyField(_object.FindProperty(property), new GUIContent(label, tooltip));
-
-        public static void Header(string title)
+        public void Field(string property, string label, string tooltip, string unit = null)
         {
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
+            SerializedProperty value = _object.FindProperty(property);
+            var content = new GUIContent(label, tooltip);
+            if (unit == null)
+            {
+                EditorGUILayout.PropertyField(value, content);
+                return;
+            }
+            Rect line = EditorGUILayout.GetControlRect();
+            const float unitWidth = 14;
+            EditorGUI.PropertyField(new Rect(line.x, line.y, line.width - unitWidth, line.height), value, content);
+            RecorderGUI.Subtitle(new Rect(line.xMax - unitWidth, line.y, unitWidth, line.height), unit, TextAnchor.MiddleRight);
         }
     }
 }

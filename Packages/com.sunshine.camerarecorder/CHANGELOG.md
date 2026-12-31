@@ -23,6 +23,8 @@
 - Leaving Play mode in the editor during a recording now finishes the file. It was deleted before.
 - **Tools > Camera Recorder > Recorder Window** records in the editor without changes to the scene. It can
   start with Play mode, and lists the recordings.
+- The Recorder Window and the Inspector have a panel with the time, the state and the frame counters, and
+  settings in parts that open and close. They follow the editor's dark or light theme.
 - The editor's Pause button now pauses the recording. The video had a gap before.
 - An example scene, in the Package Manager under Samples.
 - A manual in `Documentation~`, as Markdown and PDF. The README is now a short overview.

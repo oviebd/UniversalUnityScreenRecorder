@@ -1,4 +1,3 @@
-using System;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
@@ -10,57 +9,46 @@ namespace SunShine.CameraRecorder.Editor
     [CanEditMultipleObjects]
     public sealed class CameraRecorderBehaviourEditor : UnityEditor.Editor
     {
-        static bool s_showEvents;
-
         public override bool RequiresConstantRepaint() => Application.isPlaying;
 
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
             RecorderSettingsGUI.DrawSupport();
+            GUILayout.Space(4);
+            if (Application.isPlaying && targets.Length == 1) DrawPanel((CameraRecorderBehaviour)target);
 
             var settings = new RecorderSettingsGUI(serializedObject);
-            settings.Field("Camera", "Camera", "The camera to record. When empty, the main camera.");
+            using (var section = new RecorderGUI.Section("Capture", "Camera Icon"))
+                if (section.IsOpen) settings.Field("Camera", "Camera", "The camera to record. When empty, the main camera.");
             settings.DrawVideo(targets.Length == 1 ? ((CameraRecorderBehaviour)target).EffectiveSettings() : null);
-            settings.DrawSound();
-            if (serializedObject.FindProperty("Settings.RecordMicrophone").boolValue &&
-                string.IsNullOrEmpty(PlayerSettings.iOS.microphoneUsageDescription))
-                EditorGUILayout.HelpBox("Builds need Microphone Usage Description in the Player Settings. Without it " +
-                                        "the system does not allow the microphone.", MessageType.Warning);
-            settings.DrawFile();
-            DrawEvents();
+            settings.DrawSound(true);
+            settings.DrawFile(true);
+            using (var section = new RecorderGUI.Section("Events", "EventSystem Icon", false))
+                if (section.IsOpen)
+                {
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("OnStateChanged"));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("OnCompleted"));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("OnFailed"));
+                }
             serializedObject.ApplyModifiedProperties();
-            if (Application.isPlaying && targets.Length == 1) DrawControls((CameraRecorderBehaviour)target);
         }
 
-        void DrawEvents()
+        static void DrawPanel(CameraRecorderBehaviour behaviour)
         {
-            EditorGUILayout.Space();
-            s_showEvents = EditorGUILayout.Foldout(s_showEvents, "Events", true);
-            if (!s_showEvents) return;
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("OnStateChanged"));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("OnCompleted"));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("OnFailed"));
-        }
-
-        static void DrawControls(CameraRecorderBehaviour recorder)
-        {
-            RecorderState state = recorder.State;
-            bool active = state == RecorderState.Recording || state == RecorderState.Paused;
-            RecorderSettingsGUI.Header($"{state}, {recorder.ElapsedSeconds:0.0} s");
-            using (new EditorGUILayout.HorizontalScope())
+            Camera camera = behaviour.Camera != null ? behaviour.Camera : Camera.main;
+            new RecorderPanel
             {
-                Button("Start", !active && state != RecorderState.Stopping, recorder.StartRecording);
-                if (state == RecorderState.Paused) Button("Resume", true, recorder.ResumeRecording);
-                else Button("Pause", active, recorder.PauseRecording);
-                Button("Stop", active, recorder.StopRecording);
-            }
-        }
-
-        internal static void Button(string label, bool enabled, Action onClick)
-        {
-            using (new EditorGUI.DisabledScope(!enabled))
-                if (GUILayout.Button(label)) onClick();
+                Recorder = behaviour.Recorder,
+                Camera = camera != null ? camera.name : null,
+                Settings = behaviour.EffectiveSettings(),
+                StartLabel = "Record",
+                CanStart = CameraRecorder.IsSupported && behaviour.State != RecorderState.Stopping,
+                Start = behaviour.StartRecording,
+                Stop = behaviour.StopRecording,
+                Pause = behaviour.PauseRecording,
+                Resume = behaviour.ResumeRecording
+            }.Draw();
         }
 
         /// <summary>Opens the folder, or the nearest parent that exists.</summary>

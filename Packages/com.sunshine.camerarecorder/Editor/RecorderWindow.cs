@@ -10,21 +10,23 @@ namespace SunShine.CameraRecorder.Editor
     sealed class RecorderWindow : EditorWindow
     {
         const string Automatic = "Automatic";
-        const float NarrowButton = 50;
+        const float Margin = 10;
+        const float RowHeight = 40;
 
         SerializedObject _serialized;
         FileInfo[] _files = Array.Empty<FileInfo>();
         string _filesError;
         Vector2 _scroll;
-        [SerializeField] bool _showSettings = true;
+        GUIStyle _page;
 
         [MenuItem("Tools/Camera Recorder/Recorder Window", false, 0)]
         static void Open() => GetWindow<RecorderWindow>().Show();
 
         void OnEnable()
         {
-            titleContent = new GUIContent("Camera Recorder");
+            titleContent = new GUIContent("Camera Recorder", RecorderGUI.Icon("Camera Icon"));
             minSize = new Vector2(320, 260);
+            wantsMouseMove = true; // buttons react to the mouse
             _serialized = RecorderWindowSettings.instance.Serialize();
             EditorRecording.Changed += OnChanged;
             FindFiles();
@@ -48,72 +50,62 @@ namespace SunShine.CameraRecorder.Editor
 
         void OnGUI()
         {
+            if (Event.current.type == EventType.MouseMove) Repaint();
+            _page ??= new GUIStyle { padding = new RectOffset((int)Margin, (int)Margin, (int)Margin, 2) };
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
-            RecorderSettingsGUI.DrawSupport();
-            DrawControls();
-            DrawStatus();
-            DrawSettings();
-            DrawFiles();
+            using (new EditorGUILayout.VerticalScope(_page))
+            {
+                RecorderSettingsGUI.DrawSupport();
+                DrawPanel();
+                if (EditorRecording.Error != null)
+                {
+                    EditorGUILayout.HelpBox(EditorRecording.Error, MessageType.Error);
+                    GUILayout.Space(8);
+                }
+                DrawSettings();
+                DrawFiles();
+            }
             EditorGUILayout.EndScrollView();
         }
 
-        static void DrawControls()
+        static void DrawPanel()
         {
-            EditorGUILayout.Space();
-            using (new EditorGUILayout.HorizontalScope())
+            RecorderWindowSettings settings = RecorderWindowSettings.instance;
+            Camera camera = EditorCameras.Resolve(settings.CameraPath);
+            new RecorderPanel
             {
-                if (EditorRecording.IsActive) CameraRecorderBehaviourEditor.Button("Stop", true, EditorRecording.Stop);
-                else
-                {
-                    bool ready = CameraRecorder.IsSupported && !EditorRecording.IsBusy &&
-                                 !EditorApplication.isCompiling && !EditorUtility.scriptCompilationFailed &&
-                                 EditorApplication.isPlaying == EditorApplication.isPlayingOrWillChangePlaymode;
-                    CameraRecorderBehaviourEditor.Button(EditorApplication.isPlaying ? "Record" : "Play and Record", ready,
-                        EditorRecording.Start);
-                }
-                // The editor's own pause cannot be ended here.
-                bool canPause = EditorRecording.IsActive && !EditorApplication.isPaused;
-                if (EditorRecording.State == RecorderState.Paused && canPause)
-                    CameraRecorderBehaviourEditor.Button("Resume", true, EditorRecording.Resume);
-                else CameraRecorderBehaviourEditor.Button("Pause", canPause, EditorRecording.Pause);
-            }
-        }
-
-        static void DrawStatus()
-        {
-            if (EditorRecording.Error != null) EditorGUILayout.HelpBox(EditorRecording.Error, MessageType.Error);
-            CameraRecorder recorder = EditorRecording.Recorder;
-            if (recorder == null || EditorRecording.State == RecorderState.Failed) return;
-
-            string state = EditorRecording.State.ToString();
-            if (EditorRecording.IsActive && EditorApplication.isPaused) state += " with the editor";
-            EditorGUILayout.LabelField($"{state}, {recorder.ElapsedSeconds:0.0} s", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField(new GUIContent(
-                $"{recorder.ActualCodec.ToString().ToUpperInvariant()}, {recorder.CapturedFrames} frames written, " +
-                $"{recorder.DroppedFrames} dropped, {recorder.MissedFrames} missed",
-                "Dropped: the encoder was too slow. Missed: the game ran slower than the recording, for example " +
-                "because Unity was in the background."), EditorStyles.miniLabel);
+                Recorder = EditorRecording.Recorder,
+                Camera = camera != null ? camera.name : null,
+                Settings = settings.EffectiveSettings(),
+                StartLabel = EditorApplication.isPlaying ? "Record" : "Play and Record",
+                CanStart = CameraRecorder.IsSupported && !EditorRecording.IsBusy &&
+                           !EditorApplication.isCompiling && !EditorUtility.scriptCompilationFailed &&
+                           EditorApplication.isPlaying == EditorApplication.isPlayingOrWillChangePlaymode,
+                Start = EditorRecording.Start,
+                Stop = EditorRecording.Stop,
+                Pause = EditorRecording.Pause,
+                Resume = EditorRecording.Resume
+            }.Draw();
         }
 
         void DrawSettings()
         {
             RecorderWindowSettings settings = RecorderWindowSettings.instance;
             _serialized.Update();
-            EditorGUILayout.Space();
-            EditorGUILayout.PropertyField(_serialized.FindProperty("RecordOnPlay"),
-                new GUIContent("Record on Play", "Starts a recording every time you enter Play mode, also while this window is closed."));
+            using (var section = new RecorderGUI.Section("Capture", "Camera Icon"))
+                if (section.IsOpen)
+                {
+                    using (new EditorGUI.DisabledScope(EditorRecording.IsBusy)) DrawCamera(_serialized.FindProperty("CameraPath"));
+                    EditorGUILayout.PropertyField(_serialized.FindProperty("RecordOnPlay"),
+                        new GUIContent("Record on Play", "Starts a recording every time you enter Play mode, also while this window is closed."));
+                }
 
             using (new EditorGUI.DisabledScope(EditorRecording.IsBusy)) // they are read at the start
             {
-                DrawCamera(_serialized.FindProperty("CameraPath"));
-                _showSettings = EditorGUILayout.Foldout(_showSettings, "Settings", true);
-                if (_showSettings)
-                {
-                    var gui = new RecorderSettingsGUI(_serialized);
-                    gui.DrawVideo(settings.EffectiveSettings());
-                    gui.DrawSound();
-                    gui.DrawFile();
-                }
+                var gui = new RecorderSettingsGUI(_serialized);
+                gui.DrawVideo(settings.EffectiveSettings());
+                gui.DrawSound();
+                gui.DrawFile(false); // the list has the button
             }
             if (!_serialized.ApplyModifiedProperties()) return;
             settings.Save();
@@ -137,23 +129,45 @@ namespace SunShine.CameraRecorder.Editor
 
         void DrawFiles()
         {
-            RecorderSettingsGUI.Header("Recordings");
-            if (_filesError != null) EditorGUILayout.HelpBox(_filesError, MessageType.Error);
-            else if (_files.Length == 0) EditorGUILayout.LabelField("There are no recordings in this folder.", EditorStyles.miniLabel);
+            string note = _files.Length == 0 ? null : _files.Length == 1 ? "1 file" : _files.Length + " files";
+            using var section = new RecorderGUI.Section("Recordings", "VideoPlayer Icon", hasCorner: true, note: note);
+            if (RecorderGUI.IconButton(section.Corner, "FolderOpened Icon", "Open the recordings folder"))
+                CameraRecorderBehaviourEditor.OpenFolder(RecorderWindowSettings.instance.Settings.FolderName);
+            if (!section.IsOpen) return;
 
-            string show = Application.platform == RuntimePlatform.OSXEditor ? "Finder" : "Explorer";
+            if (_filesError != null) EditorGUILayout.HelpBox(_filesError, MessageType.Error);
+            else if (_files.Length == 0)
+            {
+                Rect empty = GUILayoutUtility.GetRect(0, 40, GUILayout.ExpandWidth(true));
+                RecorderGUI.Subtitle(empty, "No recordings in this folder yet", TextAnchor.MiddleCenter);
+            }
+
             FileInfo delete = null;
-            foreach (FileInfo file in _files)
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    EditorGUILayout.LabelField(new GUIContent(file.Name, $"{file.FullName}\n{file.LastWriteTime:g}"), GUILayout.MinWidth(80));
-                    GUILayout.Label($"{file.Length / 1e6:0.0} MB", EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
-                    if (GUILayout.Button("Play", GUILayout.Width(NarrowButton))) EditorUtility.OpenWithDefaultApp(file.FullName);
-                    if (GUILayout.Button(new GUIContent(show, "Show the file in " + show), GUILayout.Width(NarrowButton)))
-                        EditorUtility.RevealInFinder(file.FullName);
-                    if (GUILayout.Button("Delete", GUILayout.Width(NarrowButton))) delete = file;
-                }
+            for (int i = 0; i < _files.Length; i++)
+                if (DrawFile(_files[i], i > 0)) delete = _files[i];
             if (delete != null) Delete(delete);
+        }
+
+        /// <returns>True when the file should be deleted.</returns>
+        static bool DrawFile(FileInfo file, bool line)
+        {
+            string show = Application.platform == RuntimePlatform.OSXEditor ? "Finder" : "Explorer";
+            Rect row = GUILayoutUtility.GetRect(0, RowHeight, GUILayout.ExpandWidth(true));
+            if (line) RecorderGUI.Line(row);
+
+            const float button = 26, gap = 2;
+            var play = new Rect(row.xMax - 3 * button - 2 * gap + 4, row.center.y - button / 2, button, button);
+            var reveal = new Rect(play.xMax + gap, play.y, button, button);
+            var trash = new Rect(reveal.xMax + gap, play.y, button, button);
+            var text = new Rect(row.x + 1, row.y + 4, play.x - row.x - 7, 17);
+            RecorderGUI.Label(text, new GUIContent(file.Name, file.FullName));
+            text.y += 17;
+            text.height = 14;
+            RecorderGUI.Subtitle(text, $"{file.LastWriteTime:g}  ·  {file.Length / 1e6:0.0} MB");
+
+            if (RecorderGUI.IconButton(play, "PlayButton", "Play the video")) EditorUtility.OpenWithDefaultApp(file.FullName);
+            if (RecorderGUI.IconButton(reveal, "Folder Icon", "Show the file in " + show)) EditorUtility.RevealInFinder(file.FullName);
+            return RecorderGUI.TrashButton(trash, "Delete the file");
         }
 
         void Delete(FileInfo file)

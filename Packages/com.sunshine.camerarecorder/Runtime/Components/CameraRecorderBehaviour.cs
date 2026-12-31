@@ -45,6 +45,9 @@ namespace SunShine.CameraRecorder
         /// <summary>Recorded time of the current or last file in seconds, without pauses.</summary>
         public double ElapsedSeconds => _recorder?.ElapsedSeconds ?? 0;
 
+        /// <summary>For the Inspector. Null before the first recording.</summary>
+        internal CameraRecorder Recorder => _recorder;
+
         bool IsActive => State == RecorderState.Recording || State == RecorderState.Paused;
 
         /// <summary>
