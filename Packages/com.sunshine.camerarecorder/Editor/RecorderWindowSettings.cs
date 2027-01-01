@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -7,8 +8,13 @@ namespace SunShine.CameraRecorder.Editor
     [FilePath("UserSettings/SunShineCameraRecorder.asset", FilePathAttribute.Location.ProjectFolder)]
     sealed class RecorderWindowSettings : ScriptableSingleton<RecorderWindowSettings>
     {
+        public CameraChoice CameraChoice = CameraChoice.All;
+
         /// <summary>See EditorCameras. Empty for the automatic choice.</summary>
         public string CameraPath = "";
+
+        /// <summary>For CameraChoice.Several.</summary>
+        public List<string> CameraPaths = new List<string>();
         public bool RecordOnPlay;
         public bool UsePreset = true;
         public RecorderQuality Quality = RecorderQuality.High;

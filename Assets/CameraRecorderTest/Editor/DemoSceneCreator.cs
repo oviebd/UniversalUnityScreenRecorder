@@ -30,7 +30,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             Camera camera = CreateWorld();
             CreateCameraCanvas(camera);
-            DemoInfo info = CreatePanel(camera);
+            DemoInfo info = CreatePanel(camera, CreateMinimap());
             CreateRecordButton(camera, info);
             var gallery = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(GalleryCreator.Path));
             Set(info.GetComponent<DemoControls>(), ("_gallery", gallery.GetComponent<RecordingGallery>()));
@@ -65,6 +65,20 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             return camera;
         }
 
+        /// <summary>A second camera in a corner of the screen, to record several cameras.</summary>
+        static Camera CreateMinimap()
+        {
+            var camera = new GameObject("Minimap Camera", typeof(Camera)).GetComponent<Camera>();
+            camera.transform.SetPositionAndRotation(new Vector3(0, 10, 0), Quaternion.Euler(90, 0, 0));
+            camera.orthographic = true;
+            camera.orthographicSize = 2.4f;
+            camera.depth = 1; // above the game
+            camera.rect = new Rect(0.02f, 0.04f, 0.22f, 0.25f);
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color32(58, 70, 104, 255);
+            return camera;
+        }
+
         static Transform CreateCube(Transform parent, string name, Vector3 position, Color color)
         {
             string path = $"{Folder}{name}.mat";
@@ -96,7 +110,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             Stretch(text.rectTransform, new Vector2(24, 24));
         }
 
-        static DemoInfo CreatePanel(Camera camera)
+        static DemoInfo CreatePanel(Camera camera, Camera minimap)
         {
             Canvas canvas = CreateCanvas("Overlay Canvas (not in the video)", RenderMode.ScreenSpaceOverlay);
             var panel = new GameObject("Panel", typeof(Image), typeof(VerticalLayoutGroup));
@@ -108,7 +122,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             panelRect.anchorMax = Vector2.one;
             SetLayout(panel.GetComponent<VerticalLayoutGroup>(), 14, 8);
 
-            Set(canvas.gameObject.AddComponent<DemoLayout>(), ("_panel", panelRect));
+            Set(canvas.gameObject.AddComponent<DemoLayout>(), ("_panel", panelRect), ("_minimap", minimap));
             var settings = canvas.gameObject.AddComponent<DemoSettings>();
             var info = canvas.gameObject.AddComponent<DemoInfo>();
             var controls = canvas.gameObject.AddComponent<DemoControls>();
@@ -177,6 +191,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             var group = scroll.AddComponent<CanvasGroup>();
 
             Transform parent = content.transform;
+            Toggle allCameras = CreateToggle(parent, "Record the minimap too");
             Dropdown quality = CreateDropdown(parent, "Quality", "Low", "Medium", "High", "VeryHigh", "Custom");
             quality.SetValueWithoutNotify((int)RecorderQuality.High);
             Dropdown codec = CreateDropdown(parent, "Codec", "H.264", "HEVC (H.265)");
@@ -206,7 +221,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             UnityEventTools.AddVoidPersistentListener(quality.onValueChanged, settings.ShowPreset);
             UnityEventTools.AddVoidPersistentListener(width.onValueChanged, settings.ShowPreset);
             UnityEventTools.AddVoidPersistentListener(height.onValueChanged, settings.ShowPreset);
-            Set(settings, ("_group", group), ("_quality", quality), ("_codec", codec), ("_width", width), ("_height", height),
+            Set(settings, ("_group", group), ("_allCameras", allCameras), ("_quality", quality), ("_codec", codec), ("_width", width), ("_height", height),
                 ("_result", result), ("_frameRate", rate), ("_videoBitrate", video), ("_audioBitrate", audio),
                 ("_recordAudio", sound), ("_gameVolume", gameVolume), ("_recordMicrophone", microphone),
                 ("_microphoneVolume", microphoneVolume), ("_microphoneHint", hint),

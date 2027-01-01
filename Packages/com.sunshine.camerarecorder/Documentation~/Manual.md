@@ -2,9 +2,9 @@
 
 Version 0.4.0
 
-Camera Recorder records a Unity camera, or a RenderTexture, to an MP4 file while your game runs. The game's sound and the player's microphone can be in the file too.
+Camera Recorder records one or more Unity cameras, or a RenderTexture, to an MP4 file while your game runs. The game's sound and the player's microphone can be in the file too.
 
-**It records a camera, not the screen.** What the camera does not see, such as a Screen Space - Overlay canvas, is not in the video. This is useful: your record button and your menus stay out of the picture.
+**It records cameras, not the screen.** What no recorded camera draws, such as a Screen Space - Overlay canvas, is not in the video. This is useful: your record button and your menus stay out of the picture.
 
 **Contents**
 
@@ -89,7 +89,7 @@ To make a video without adding anything to your scene, open **Tools > Camera Rec
 
 - **Play and Record** enters Play mode and starts. In Play mode the button is called **Record**.
 - **Record on Play** starts a recording every time you enter Play mode, also while the window is closed.
-- **Camera** is **Automatic** at first: the camera with the tag **MainCamera**, or else the active one on top.
+- **Record** chooses the cameras. **All Cameras** records what all of them draw on the screen. With **Chosen Cameras**, mark the ones you want. With **One Camera**, **Automatic** is the camera with the tag **MainCamera**, or else the active one on top.
 - The settings are the same as in the Inspector. They belong to you and are not part of your scene or build.
 - The panel on top shows the state, the time and the number of frames. **Written** frames are in the file. **Dropped** means that the encoder was too slow, and **Missed** that the game ran slower than the recording.
 - **Recordings** lists the files in the folder. The buttons of a file play it, show it in Finder or Explorer, and delete it for good. The folder button in the title opens the folder.
@@ -228,6 +228,26 @@ Deleting removes the game's own file. A copy in the Movies folder or in Photos s
 
 The sound of a video that plays in the gallery is not recorded, even if a recording runs meanwhile.
 
+### Recording several cameras
+
+A game often has one camera for the world, one for the UI and one for a minimap. The recorder puts them into one video, as they are on the screen:
+
+```csharp
+recorder.Start(new[] { gameCamera, minimapCamera, uiCamera }); // these cameras
+recorder.StartAllCameras();                                    // every camera on the screen
+```
+
+In `CameraRecorderBehaviour`, choose **Record > Chosen Cameras** or **All Cameras**.
+
+- The cameras are drawn in the order of their **Depth**, and each one in its **Viewport Rect**.
+- A camera that you disable disappears from the video until you enable it again. The recording ends when all chosen cameras are destroyed.
+- **All Cameras** also records cameras that appear later, and goes on through a scene change. It leaves out cameras of other displays.
+- **URP:** put the UI camera as an **Overlay** camera into the **Stack** of the game camera. A base camera brings its whole stack, so you only need to choose the base camera. A second base camera with a full viewport covers everything below it, because URP gives every base camera a background.
+- **Built-in pipeline:** set **Clear Flags** of the UI camera to **Depth only** and give it a higher **Depth**.
+- A camera with a **Target Texture** is not recorded itself, because it does not draw to the screen. A minimap that you show with a RawImage is in the video if the camera of that canvas is recorded.
+- UI must be on a **Screen Space - Camera** or **World Space** canvas. It has the same size in the video as on the screen, also when the video is smaller. If the shape of the video differs from the screen, the canvas is laid out again for the video.
+- Every recorded camera is rendered twice, so more cameras cost more.
+
 ### Recording a RenderTexture
 
 ```csharp
@@ -248,6 +268,7 @@ One recorder makes one file at a time. After it has stopped, you can start it ag
 | --- | --- |
 | `new CameraRecorder(settings)` | Copies the settings. Nothing starts yet |
 | `Start(camera)`, `Start(renderTexture)` | Starts. Throws a `RecorderException` if that is not possible |
+| `Start(cameras)`, `StartAllCameras()` | The same with several cameras in one video. See [Recording several cameras](#recording-several-cameras) |
 | `Pause()`, `Resume()` | Throw `NotRecording` if no recording runs |
 | `StopAsync()` | Finishes the file and returns its path. Throws if the recording failed |
 | `Dispose()` | Releases everything. A recording that still runs is cancelled and its file is deleted |
@@ -313,7 +334,7 @@ bool hasMicrophone = (CameraRecorder.Capabilities & RecorderCapabilities.Microph
 | --- | --- |
 | `Unknown` | The system gave no reason. Unity's log may tell more |
 | `NotSupported` | The graphics API, the platform or a feature does not work here, or no microphone is connected. The message says which |
-| `InvalidSettings` | A number is out of range. The message names it. `CameraRecorderBehaviour` also reports this when there is no camera |
+| `InvalidSettings` | A number is out of range, or the chosen cameras cannot be recorded. The message says which. `CameraRecorderBehaviour` also reports this when there is no camera |
 | `AlreadyRecording` | `Start` was called twice. Stop first |
 | `NotRecording` | `Pause`, `Resume` or `StopAsync` was called without a recording |
 | `NoFrames` | The recording was stopped before the first frame |
@@ -334,7 +355,9 @@ The component for use without code. Its methods never throw. They log problems a
 
 | Member | Meaning |
 | --- | --- |
+| `CameraChoice` | `One` records `Camera`, `Several` records `Cameras`, `All` records every camera on the screen |
 | `Camera` | The camera to record. When empty, the main camera |
+| `Cameras` | The cameras for `Several` |
 | `UsePreset`, `Quality` | Use a preset. `Settings.Width` and `Settings.Height` are then its full size |
 | `Settings` | All other settings, read at each start |
 | `StartRecording()`, `PauseRecording()`, `ResumeRecording()`, `StopRecording()` | Do nothing when they do not fit the state |
@@ -421,6 +444,7 @@ Open the **Package Manager**, select **Camera Recorder**, open **Samples** and i
 | Text at the bottom | State, time, codec, frames, then the path of the file or the error |
 | Red button | The prefab without code. It has its own settings, and its files go to the folder `CameraRecorder/Button` |
 | Cubes and melody | Something to see and hear in the video |
+| Minimap | A second camera. **Record the minimap too** uses `StartAllCameras` instead of `Start(camera)` |
 
 The text **Camera canvas** is on a Screen Space - Camera canvas, so it is in the video. The settings and buttons are on an overlay canvas, so they are not. In a portrait window the settings move to the bottom.
 
@@ -437,17 +461,18 @@ The scripts are short and made for reading:
 
 | Problem | Solution |
 | --- | --- |
-| My UI is not in the video | It is on a Screen Space - Overlay canvas. Change the canvas to **Screen Space - Camera** or **World Space** |
+| My UI is not in the video | It is on a Screen Space - Overlay canvas: change the canvas to **Screen Space - Camera** or **World Space**. Or another camera draws it: see [Recording several cameras](#recording-several-cameras) |
+| The UI covers the game with black | The UI camera is a second base camera in URP. Make it an **Overlay** camera in the stack of the game camera |
 | Start throws `NotSupported` on Windows | The project uses Direct3D 12. See [Windows](#windows) |
 | `PluginNotLoaded` after an update | Restart the Unity editor |
 | The video has no sound | Turn on `RecordAudio`. Check that the scene has an active AudioListener, and that the sources do not use Bypass Listener Effects |
 | The microphone is refused | Fill in **Microphone Usage Description** and build again. If the player refused before, the system does not ask again. It can be changed in the system's privacy settings |
 | My voice is too quiet, or the game too loud | Lower `GameVolume` or raise `MicrophoneVolume`, up to 2 |
 | The video is not smooth | Compare the game's frame rate with `FrameRate`: the recorder cannot record frames that the game does not render. Then look at `DroppedFrames`. If it grows, use a smaller size |
-| The game runs slower while recording | The camera is rendered twice, once for the screen and once for the video. Use a smaller size or a lower frame rate, or record a RenderTexture |
+| The game runs slower while recording | Every recorded camera is rendered twice, once for the screen and once for the video. Record fewer cameras, use a smaller size or a lower frame rate, or record a RenderTexture |
 | The picture looks stretched | A camera with a fixed `aspect` or a RenderTexture of another shape is stretched. Use a `Width` and `Height` of the same shape |
 | The file cannot be opened | The app was closed during the recording. Stop the recording before you quit |
-| The recording ends by itself | A time limit is set, the camera was destroyed, or the phone's app went to the background |
+| The recording ends by itself | A time limit is set, all recorded cameras were destroyed, or the phone's app went to the background |
 | The game freezes when I stop | Use `await recorder.StopAsync()`, never `.Result` or `.Wait()` |
 | Nothing is recorded in batch mode | Recording needs Play mode and a window. It does not run with `-batchmode` |
 
@@ -456,7 +481,7 @@ The recorder writes its messages to Unity's log. They start with `[CameraRecorde
 ## 8. Limits
 
 - Screen Space - Overlay canvases are not recorded.
-- The recorded camera is rendered twice.
+- Every recorded camera is rendered twice.
 - Effects that use the previous frame, such as TAA and motion blur, can look different while recording. Both renders share their history.
 - On phones, a recording ends when the app goes to the background. It cannot continue in the same file.
 - Audio Sources with Bypass Listener Effects, FMOD and Wwise are not recorded.

@@ -78,7 +78,7 @@ namespace SunShine.CameraRecorder.Editor
                 }
 
                 Camera camera = EditorCameras.Resolve(window.CameraPath);
-                if (camera == null)
+                if (window.CameraChoice == CameraChoice.One && camera == null)
                     throw new RecorderException(RecorderErrorCode.InvalidSettings, window.CameraPath.Length == 0
                         ? "There is no active camera to record."
                         : $"The camera '{window.CameraPath}' is not in the scene. Choose another one in the Recorder Window.");
@@ -92,7 +92,18 @@ namespace SunShine.CameraRecorder.Editor
                     Changed?.Invoke();
                 };
                 s_recorder.Failed += error => Report(error.Message);
-                s_recorder.Start(camera);
+                switch (window.CameraChoice)
+                {
+                    case CameraChoice.Several:
+                        s_recorder.Start(EditorCameras.Resolve(window.CameraPaths));
+                        break;
+                    case CameraChoice.All:
+                        s_recorder.StartAllCameras();
+                        break;
+                    default:
+                        s_recorder.Start(camera);
+                        break;
+                }
             }
             catch (RecorderException e)
             {

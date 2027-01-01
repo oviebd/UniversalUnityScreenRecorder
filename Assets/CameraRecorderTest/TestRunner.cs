@@ -16,6 +16,9 @@ namespace SunShine.CameraRecorder.TestApp
     /// -sscr-hide AT,LENGTH hides the app on macOS (with -sscr-no-background the game stops meanwhile), -sscr-scenario NAME changes the audio setup (see Scenario).
     /// -sscr-idle makes the cycles wait instead of recording, to compare the memory.
     /// -sscr-size WIDTH,HEIGHT changes the video size, -sscr-hevc the codec.
+    /// -sscr-cameras one|several|all adds a minimap and a UI camera (see TestCameras) and hides the minimap from 3 s to 4 s,
+    /// -sscr-unlimited runs as fast as possible, to compare the cost of the cameras,
+    /// -sscr-screenshot FILE saves what the screen shows at 2 s.
     /// On Android the same options go into one intent extra: adb shell am start ... -e sscr "OPTIONS".
     /// Each prints its results, then quits with code 0 or 1. Without them, buttons are shown.
     /// </summary>
@@ -154,9 +157,36 @@ namespace SunShine.CameraRecorder.TestApp
             int step = 0;
             Scenario(scenario, 0);
 
+            string cameraMode = Option("-sscr-cameras");
+            TestCameras cameras = cameraMode != null ? TestCameras.Create(_camera) : null;
+            string screenshot = Option("-sscr-screenshot");
+            using var garbage = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Memory, "GC Allocated In Frame");
+            long garbageFrames = 0, garbageBytes = 0;
+            int frames = 0;
+            if (cameras != null)
+            {
+                if (HasFlag("-sscr-unlimited"))
+                {
+                    QualitySettings.vSyncCount = 0;
+                    Application.targetFrameRate = -1;
+                }
+                await Task.Delay(1000);
+                const int Count = 300;
+                double before = Time.realtimeSinceStartupAsDouble;
+                for (int i = 0; i < Count; i++) // without recording, to compare
+                {
+                    await Task.Yield();
+                    garbageBytes += garbage.LastValue;
+                }
+                double ms = (Time.realtimeSinceStartupAsDouble - before) * 1000 / Count;
+                Debug.Log($"SSCR_GARBAGE: {garbageBytes / Count} bytes and {ms:0.00} ms per frame before the recording");
+                garbageBytes = 0;
+            }
+
             int audioRate = AudioSettings.outputSampleRate;
             var clock = Stopwatch.StartNew();
-            recorder.Start(_camera);
+            if (cameras != null) cameras.Record(recorder, cameraMode);
+            else recorder.Start(_camera);
             double startMs = clock.Elapsed.TotalMilliseconds;
 
             double worst = 0, last = clock.Elapsed.TotalSeconds;
@@ -166,6 +196,18 @@ namespace SunShine.CameraRecorder.TestApp
                 double now = clock.Elapsed.TotalSeconds;
                 worst = Math.Max(worst, now - last);
                 last = now;
+                frames++;
+                if (now > 1)
+                {
+                    garbageFrames++;
+                    garbageBytes += garbage.LastValue;
+                }
+                if (cameras != null) cameras.Minimap.enabled = now < 3 || now > 4;
+                if (screenshot != null && now >= 2)
+                {
+                    ScreenCapture.CaptureScreenshot(screenshot);
+                    screenshot = null;
+                }
 
                 if (step < 1 && now >= 3 || step == 1 && now >= 5) Scenario(scenario, ++step);
                 if (now >= nextMemory && seconds > 60)
@@ -196,6 +238,8 @@ namespace SunShine.CameraRecorder.TestApp
             Task<string> stop = recorder.StopAsync();
             double real = clock.Elapsed.TotalSeconds;
             string output = await stop;
+            if (cameras != null)
+                Debug.Log($"SSCR_GARBAGE: {garbageBytes / Math.Max(1, garbageFrames)} bytes per frame while recording, {frames / seconds:0} fps");
             Debug.Log($"SSCR_OUTPUT: {output}");
             Debug.Log("SSCR_RESULT: " + JsonUtility.ToJson(new RecordResult
             {

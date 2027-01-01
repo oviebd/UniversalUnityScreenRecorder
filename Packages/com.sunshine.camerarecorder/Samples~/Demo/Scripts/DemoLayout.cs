@@ -2,10 +2,11 @@ using UnityEngine;
 
 namespace SunShine.CameraRecorder.Demo
 {
-    /// <summary>Puts the panel on the right in landscape and at the bottom in portrait.</summary>
+    /// <summary>Puts the panel on the right in landscape and at the bottom in portrait, and the minimap beside it.</summary>
     public sealed class DemoLayout : MonoBehaviour
     {
         [SerializeField] RectTransform _panel;
+        [SerializeField] Camera _minimap;
         [SerializeField, Range(0, 1)] float _landscapeWidth = 0.42f;
         [SerializeField, Range(0, 1)] float _portraitHeight = 0.62f;
 
@@ -21,6 +22,7 @@ namespace SunShine.CameraRecorder.Demo
             if (_panel.anchorMin == min && _panel.anchorMax == max) return;
             _panel.anchorMin = min;
             _panel.anchorMax = max;
+            _minimap.rect = screen.x > screen.y ? new Rect(0.02f, 0.04f, 0.22f, 0.25f) : new Rect(0.6f, 0.7f, 0.36f, 0.15f);
         }
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,7 +12,7 @@ using Debug = UnityEngine.Debug;
 namespace SunShine.CameraRecorder
 {
     /// <summary>
-    /// Records a Camera or RenderTexture to an MP4 file. Use it from the main thread.
+    /// Records cameras or a RenderTexture to an MP4 file. Use it from the main thread.
     /// One instance records one file at a time and can be started again after it stops.
     /// </summary>
     public sealed class CameraRecorder : IDisposable
@@ -37,7 +38,7 @@ namespace SunShine.CameraRecorder
         double _nextListenerSearch;
         bool _warnedAboutListener;
         CommandBuffer _commands;
-        Camera _camera;
+        CameraRig _cameras; // null while a RenderTexture is recorded
         RenderTexture _source;
         RenderTexture _cameraTarget;
         RenderTexture _encodeTexture;
@@ -46,7 +47,6 @@ namespace SunShine.CameraRecorder
         string _outputPath;
         string _galleryFolder;
         bool _savingToGallery;
-        bool _recordsCamera;
         bool _userPaused;
         bool _systemPaused;
         bool _editorPaused;
@@ -156,8 +156,25 @@ namespace SunShine.CameraRecorder
         public void Start(Camera camera)
         {
             if (camera == null) throw new ArgumentNullException(nameof(camera));
-            Begin(camera, null);
+            Begin(() => CameraRig.One(camera), null);
         }
+
+        /// <summary>
+        /// Records several cameras into one video, in the order of their depth and each in its viewport,
+        /// as on the screen. A camera that is disabled is left out until it is enabled again. The
+        /// recording ends when all of them are destroyed. With URP, a base camera brings its stack.
+        /// </summary>
+        public void Start(IReadOnlyList<Camera> cameras)
+        {
+            if (cameras == null) throw new ArgumentNullException(nameof(cameras));
+            Begin(() => CameraRig.Many(cameras), null);
+        }
+
+        /// <summary>
+        /// Records every camera that draws to the first display, also those that appear later.
+        /// Screen Space - Overlay canvases are not drawn by a camera and not in the video.
+        /// </summary>
+        public void StartAllCameras() => Begin(CameraRig.All, null);
 
         /// <summary>Starts recording a texture that the game updates itself.</summary>
         public void Start(RenderTexture source)
@@ -237,7 +254,7 @@ namespace SunShine.CameraRecorder
 
         bool IsActive => State == RecorderState.Recording || State == RecorderState.Paused;
 
-        void Begin(Camera camera, RenderTexture source)
+        void Begin(Func<CameraRig> createCameras, RenderTexture source)
         {
             if (State == RecorderState.Disposed)
                 throw new RecorderException(RecorderErrorCode.Disposed, "The recorder was disposed.");
@@ -247,14 +264,14 @@ namespace SunShine.CameraRecorder
             if (_useDriver && !Application.isPlaying)
                 throw new RecorderException(RecorderErrorCode.NotSupported, "Recording needs Play mode.");
 
+            CameraRig cameras = createCameras?.Invoke(); // may refuse the cameras, before a file exists
             string galleryFolder = _settings.SaveToGallery ? OutputPath.CleanFolder(_settings.FolderName) : null;
             BackendConfig config = BuildConfig();
             _outputPath = config.OutputPath;
             try
             {
-                _camera = camera;
+                _cameras = cameras;
                 _source = source;
-                _recordsCamera = camera != null;
                 _backend = _createBackend();
                 if (config.RecordMicrophone) RequireMicrophone(_backend);
                 ActualCodec = config.VideoCodec;
@@ -385,7 +402,7 @@ namespace SunShine.CameraRecorder
         {
             bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
 
-            if (_recordsCamera)
+            if (_cameras != null)
             {
                 _cameraTarget = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32,
                     RenderTextureReadWrite.Default)
@@ -419,9 +436,9 @@ namespace SunShine.CameraRecorder
 
             using (s_captureMarker.Auto())
             {
-                if (_recordsCamera ? _camera == null : _source == null)
+                if (_cameras != null ? !_cameras.IsAlive : _source == null)
                 {
-                    Interrupt("The recorded camera or texture was destroyed.");
+                    Interrupt("The recorded cameras or texture were destroyed.");
                     return;
                 }
 
@@ -445,30 +462,14 @@ namespace SunShine.CameraRecorder
                 bool submitted = false;
                 try
                 {
-                    if (_recordsCamera) RenderCamera();
-                    Submit(_recordsCamera ? _cameraTarget : _source);
+                    if (_cameras != null)
+                        using (s_cameraMarker.Auto()) _cameras.Render(_cameraTarget);
+                    Submit(_cameras != null ? _cameraTarget : _source);
                     submitted = true;
                 }
                 finally
                 {
                     if (!submitted) _backend.AbortFrame();
-                }
-            }
-        }
-
-        void RenderCamera()
-        {
-            using (s_cameraMarker.Auto())
-            {
-                RenderTexture previous = _camera.targetTexture;
-                _camera.targetTexture = _cameraTarget;
-                try
-                {
-                    _camera.Render();
-                }
-                finally
-                {
-                    _camera.targetTexture = previous;
                 }
             }
         }
@@ -723,7 +724,8 @@ namespace SunShine.CameraRecorder
             _commands = null;
             DestroyTexture(ref _cameraTarget);
             DestroyTexture(ref _encodeTexture);
-            _camera = null;
+            _cameras?.Dispose();
+            _cameras = null;
             _source = null;
         }
 

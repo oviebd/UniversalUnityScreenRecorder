@@ -50,7 +50,8 @@ namespace SunShine.CameraRecorder.Demo
                 _recorder.Completed += _info.ShowRecording;
                 _recorder.Failed += _info.ShowError;
                 _info.Watch(_recorder);
-                _recorder.Start(_camera);
+                if (_settings.AllCameras) _recorder.StartAllCameras();
+                else _recorder.Start(_camera); // or a list: _recorder.Start(new[] { _camera, minimap })
             }
             catch (Exception e) // for example a file name that is not valid
             {

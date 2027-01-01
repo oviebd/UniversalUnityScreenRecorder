@@ -32,6 +32,17 @@ namespace SunShine.CameraRecorder.Editor
             return Find().TryGetValue(path, out Camera camera) ? camera : null;
         }
 
+        /// <summary>The ones that are in the scene now.</summary>
+        public static List<Camera> Resolve(List<string> paths)
+        {
+            var cameras = new List<Camera>();
+            SortedList<string, Camera> found = Find();
+            foreach (string path in paths)
+                if (found.TryGetValue(path, out Camera camera)) cameras.Add(camera);
+                else Debug.LogWarning($"[CameraRecorder] The camera '{path}' is not in the scene and not recorded.");
+            return cameras;
+        }
+
         /// <summary>The active camera that draws last on the screen, for scenes without a MainCamera tag.</summary>
         static Camera TopCamera()
         {

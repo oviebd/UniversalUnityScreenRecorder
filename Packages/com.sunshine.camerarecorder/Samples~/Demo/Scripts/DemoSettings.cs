@@ -11,6 +11,7 @@ namespace SunShine.CameraRecorder.Demo
         const int Custom = 4; // the entry after the four presets
 
         [SerializeField] CanvasGroup _group;
+        [SerializeField] Toggle _allCameras;
         [SerializeField] Dropdown _quality;
         [SerializeField] Dropdown _codec;
         [SerializeField] InputField _width;
@@ -45,6 +46,9 @@ namespace SunShine.CameraRecorder.Demo
                 _galleryHint.text = "not on this device";
             }
         }
+
+        /// <summary>The game and the minimap, or only the game.</summary>
+        public bool AllCameras => _allCameras.isOn;
 
         public string FolderName => _folderName.text;
 

@@ -22,7 +22,7 @@ namespace SunShine.CameraRecorder.Editor
         /// <summary>Null before the first recording.</summary>
         public CameraRecorder Recorder;
 
-        /// <summary>Name of the camera, or null when there is none.</summary>
+        /// <summary>What is recorded, see CameraText. Null when there is no camera.</summary>
         public string Camera;
 
         /// <summary>For the next recording.</summary>
@@ -35,6 +35,16 @@ namespace SunShine.CameraRecorder.Editor
         RecorderState State => Recorder?.State ?? RecorderState.Idle;
         bool IsActive => State == RecorderState.Recording || State == RecorderState.Paused;
 
+        public static string CameraText(CameraChoice choice, Camera camera, int chosen)
+        {
+            switch (choice)
+            {
+                case CameraChoice.All: return "All cameras";
+                case CameraChoice.Several: return chosen == 0 ? null : chosen == 1 ? "1 camera" : chosen + " cameras";
+                default: return camera != null ? camera.name : null;
+            }
+        }
+
         public void Draw()
         {
             Rect panel = GUILayoutUtility.GetRect(0, 208, GUILayout.ExpandWidth(true));
@@ -46,7 +56,7 @@ namespace SunShine.CameraRecorder.Editor
             float badge = DrawBadge(row);
             string camera = Camera ?? "No camera";
             RecorderGUI.ColoredText(new Rect(row.x + badge + 10, row.y, row.width - badge - 10, row.height),
-                new GUIContent(camera, "Camera: " + camera), s_dim, 11, TextAnchor.MiddleRight);
+                new GUIContent(camera, "Recorded: " + camera), s_dim, 11, TextAnchor.MiddleRight);
 
             DrawTime(new Rect(row.x, panel.y + 40, row.width, 42));
             RecorderGUI.ColoredText(new Rect(row.x, panel.y + 84, row.width, 16), new GUIContent(Format()), s_dim, 11, TextAnchor.MiddleCenter);

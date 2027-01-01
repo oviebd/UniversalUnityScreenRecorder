@@ -12,6 +12,8 @@ namespace SunShine.CameraRecorder.Editor
         static readonly string[] s_qualities = { "Low", "Medium", "High", "Very High", "Custom" };
         static readonly int s_custom = s_qualities.Length - 1;
 
+        static readonly string[] s_cameraChoices = { "One Camera", "Chosen Cameras", "All Cameras" };
+
         readonly SerializedObject _object;
 
         public RecorderSettingsGUI(SerializedObject target) => _object = target;
@@ -23,6 +25,20 @@ namespace SunShine.CameraRecorder.Editor
                 EditorGUILayout.HelpBox(
                     $"This editor cannot record with {SystemInfo.graphicsDeviceType}. macOS and iOS need Metal, Windows " +
                     "needs Direct3D11, and Android needs Vulkan or OpenGLES3.", MessageType.Warning);
+        }
+
+        /// <returns>The choice, or null when several objects differ.</returns>
+        public CameraChoice? DrawCameraChoice()
+        {
+            SerializedProperty choice = _object.FindProperty("CameraChoice");
+            EditorGUI.showMixedValue = choice.hasMultipleDifferentValues;
+            EditorGUI.BeginChangeCheck();
+            int chosen = EditorGUILayout.Popup(new GUIContent("Record", "Several cameras become one picture, as on the screen: " +
+                "in the order of their Depth, and each in its Viewport Rect. Screen Space - Overlay canvases are never in the video."),
+                choice.enumValueIndex, s_cameraChoices);
+            if (EditorGUI.EndChangeCheck()) choice.enumValueIndex = chosen;
+            EditorGUI.showMixedValue = false;
+            return choice.hasMultipleDifferentValues ? null : (CameraChoice)choice.enumValueIndex;
         }
 
         /// <param name="result">The settings after the preset was applied, or null to not show them.</param>

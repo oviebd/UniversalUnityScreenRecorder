@@ -1,6 +1,6 @@
 # Camera Recorder
 
-Records a Camera or RenderTexture, with the game's sound, to an MP4 file while the game runs.
+Records one or more cameras, or a RenderTexture, with the game's sound, to an MP4 file while the game runs.
 
 **[Read the manual](Documentation~/Manual.md)** for every setting, the scripting reference, the rules of
 each platform, and solutions to common problems. It is also there as a PDF.
@@ -11,6 +11,7 @@ each platform, and solutions to common problems. It is also there as a PDF.
 | Android 8 (API 26) | Vulkan or OpenGL ES 3.1 | **Experimental: tested on one phone, a Galaxy S21 with Android 15** |
 | Windows 10, 64-bit | Direct3D 11, not 12 | **Experimental: tested on one PC, with an NVIDIA GeForce MX150** |
 
+- One camera, several cameras in one picture (game, UI, minimap), or all of them
 - Pause and resume, a time limit, quality presets, folders and file names
 - The game's sound and the microphone, alone or mixed
 - H.264, or HEVC for smaller files
@@ -33,7 +34,7 @@ RecorderSettings settings = RecorderSettings.FromQuality(RecorderQuality.High);
 settings.RecordAudio = true;            // sound is off by default
 
 var recorder = new CameraRecorder(settings);
-recorder.Start(camera);                 // or Start(renderTexture)
+recorder.Start(camera);                 // or StartAllCameras(), or Start(renderTexture)
 string path = await recorder.StopAsync();
 recorder.Dispose();
 ```
@@ -42,7 +43,7 @@ The Package Manager offers a **Demo** sample: one scene to try every setting. Re
 
 ## Know this first
 
-- It records a camera, not the screen. **Screen Space - Overlay canvases are not in the video.**
-- The recorded camera is rendered twice, once for the screen and once for the video.
+- It records cameras, not the screen. **Screen Space - Overlay canvases are not in the video.**
+- Every recorded camera is rendered twice, once for the screen and once for the video.
 - On phones, going to the background finishes the file.
 - Restart the Unity editor after an update of the package.

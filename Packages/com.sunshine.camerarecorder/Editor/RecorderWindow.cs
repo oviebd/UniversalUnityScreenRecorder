@@ -75,7 +75,7 @@ namespace SunShine.CameraRecorder.Editor
             new RecorderPanel
             {
                 Recorder = EditorRecording.Recorder,
-                Camera = camera != null ? camera.name : null,
+                Camera = RecorderPanel.CameraText(settings.CameraChoice, camera, settings.CameraPaths.Count),
                 Settings = settings.EffectiveSettings(),
                 StartLabel = EditorApplication.isPlaying ? "Record" : "Play and Record",
                 CanStart = CameraRecorder.IsSupported && !EditorRecording.IsBusy &&
@@ -95,7 +95,12 @@ namespace SunShine.CameraRecorder.Editor
             using (var section = new RecorderGUI.Section("Capture", "Camera Icon"))
                 if (section.IsOpen)
                 {
-                    using (new EditorGUI.DisabledScope(EditorRecording.IsBusy)) DrawCamera(_serialized.FindProperty("CameraPath"));
+                    using (new EditorGUI.DisabledScope(EditorRecording.IsBusy))
+                    {
+                        CameraChoice? choice = new RecorderSettingsGUI(_serialized).DrawCameraChoice();
+                        if (choice == CameraChoice.One) DrawCamera(_serialized.FindProperty("CameraPath"));
+                        if (choice == CameraChoice.Several) DrawCameras(_serialized.FindProperty("CameraPaths"));
+                    }
                     EditorGUILayout.PropertyField(_serialized.FindProperty("RecordOnPlay"),
                         new GUIContent("Record on Play", "Starts a recording every time you enter Play mode, also while this window is closed."));
                 }
@@ -110,6 +115,40 @@ namespace SunShine.CameraRecorder.Editor
             if (!_serialized.ApplyModifiedProperties()) return;
             settings.Save();
             FindFiles();
+        }
+
+        /// <summary>A checkbox for every camera of the scene, and for chosen ones that are not in it.</summary>
+        static void DrawCameras(SerializedProperty paths)
+        {
+            SortedList<string, Camera> found = EditorCameras.Find();
+            var names = new List<string>(found.Keys);
+            for (int i = 0; i < paths.arraySize; i++)
+            {
+                string path = paths.GetArrayElementAtIndex(i).stringValue;
+                if (!found.ContainsKey(path)) names.Add(path);
+            }
+            if (names.Count == 0) EditorGUILayout.LabelField(" ", "There are no cameras in the scene");
+
+            foreach (string name in names)
+            {
+                int index = -1;
+                for (int i = 0; i < paths.arraySize && index < 0; i++)
+                    if (paths.GetArrayElementAtIndex(i).stringValue == name) index = i;
+
+                string note = !found.TryGetValue(name, out Camera camera) ? " (not in the scene)"
+                    : camera.targetTexture != null ? " (draws to a texture)" : "";
+                Rect line = EditorGUILayout.GetControlRect();
+                line.xMin += EditorGUIUtility.labelWidth + 2;
+                bool chosen = EditorGUI.ToggleLeft(line, new GUIContent(name + note, name + note), index >= 0);
+                if (chosen == index >= 0) continue;
+                if (!chosen)
+                {
+                    paths.DeleteArrayElementAtIndex(index);
+                    continue;
+                }
+                paths.InsertArrayElementAtIndex(paths.arraySize);
+                paths.GetArrayElementAtIndex(paths.arraySize - 1).stringValue = name;
+            }
         }
 
         static void DrawCamera(SerializedProperty path)

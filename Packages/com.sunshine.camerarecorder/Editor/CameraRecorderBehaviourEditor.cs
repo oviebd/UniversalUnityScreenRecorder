@@ -20,7 +20,14 @@ namespace SunShine.CameraRecorder.Editor
 
             var settings = new RecorderSettingsGUI(serializedObject);
             using (var section = new RecorderGUI.Section("Capture", "Camera Icon"))
-                if (section.IsOpen) settings.Field("Camera", "Camera", "The camera to record. When empty, the main camera.");
+                if (section.IsOpen)
+                {
+                    CameraChoice? choice = settings.DrawCameraChoice();
+                    if (choice == CameraChoice.One) settings.Field("Camera", "Camera", "The camera to record. When empty, the main camera.");
+                    if (choice == CameraChoice.Several)
+                        EditorGUILayout.PropertyField(serializedObject.FindProperty("Cameras"),
+                            new GUIContent("Cameras", "With URP, a base camera brings the overlay cameras of its stack."));
+                }
             settings.DrawVideo(targets.Length == 1 ? ((CameraRecorderBehaviour)target).EffectiveSettings() : null);
             settings.DrawSound(true);
             settings.DrawFile(true);
@@ -40,7 +47,7 @@ namespace SunShine.CameraRecorder.Editor
             new RecorderPanel
             {
                 Recorder = behaviour.Recorder,
-                Camera = camera != null ? camera.name : null,
+                Camera = RecorderPanel.CameraText(behaviour.CameraChoice, camera, behaviour.Cameras.Count),
                 Settings = behaviour.EffectiveSettings(),
                 StartLabel = "Record",
                 CanStart = CameraRecorder.IsSupported && behaviour.State != RecorderState.Stopping,

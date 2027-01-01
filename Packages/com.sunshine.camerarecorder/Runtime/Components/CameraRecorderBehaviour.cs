@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
 
@@ -15,8 +16,14 @@ namespace SunShine.CameraRecorder
         [Serializable] public sealed class StateEvent : UnityEvent<RecorderState> { }
         [Serializable] public sealed class TextEvent : UnityEvent<string> { }
 
+        /// <summary>One records Camera, Several records Cameras, and All what is on the screen.</summary>
+        public CameraChoice CameraChoice = CameraChoice.One;
+
         /// <summary>The camera to record. When empty, the main camera at the start of the recording.</summary>
         public Camera Camera;
+
+        /// <summary>The cameras to record when CameraChoice is Several. See CameraRecorder.Start.</summary>
+        public List<Camera> Cameras = new List<Camera>();
 
         /// <summary>
         /// Takes the frame rate and bitrates from Quality. Settings.Width and Settings.Height are then
@@ -80,7 +87,7 @@ namespace SunShine.CameraRecorder
             try
             {
                 Camera camera = Camera != null ? Camera : Camera.main;
-                if (camera == null)
+                if (CameraChoice == CameraChoice.One && camera == null)
                     throw new RecorderException(RecorderErrorCode.InvalidSettings,
                         "There is no camera to record. Set Camera, or tag a camera as MainCamera.");
 
@@ -89,7 +96,18 @@ namespace SunShine.CameraRecorder
                 _recorder.StateChanged += OnStateChanged.Invoke;
                 _recorder.Completed += OnCompleted.Invoke;
                 _recorder.Failed += error => OnFailed.Invoke(error.Message);
-                _recorder.Start(camera);
+                switch (CameraChoice)
+                {
+                    case CameraChoice.Several:
+                        _recorder.Start(Cameras);
+                        break;
+                    case CameraChoice.All:
+                        _recorder.StartAllCameras();
+                        break;
+                    default:
+                        _recorder.Start(camera);
+                        break;
+                }
             }
             catch (RecorderException e)
             {
