@@ -89,7 +89,7 @@ To make a video without adding anything to your scene, open **Tools > Camera Rec
 
 - **Play and Record** enters Play mode and starts. In Play mode the button is called **Record**.
 - **Record on Play** starts a recording every time you enter Play mode, also while the window is closed.
-- **Record** chooses the cameras. **All Cameras** records what all of them draw on the screen. With **Chosen Cameras**, mark the ones you want. With **One Camera**, **Automatic** is the camera with the tag **MainCamera**, or else the active one on top.
+- **Record** chooses the cameras. **All Cameras** records what all of them draw on the screen. With **Chosen Cameras**, mark the ones you want. With **One Camera**, **Automatic** is the camera with the tag **MainCamera**, or else the one that fills most of the screen.
 - The settings are the same as in the Inspector. They belong to you and are not part of your scene or build.
 - The panel on top shows the state, the time and the number of frames. **Written** frames are in the file. **Dropped** means that the encoder was too slow, and **Missed** that the game ran slower than the recording.
 - **Recordings** lists the files in the folder. The buttons of a file play it, show it in Finder or Explorer, and delete it for good. The folder button in the title opens the folder.

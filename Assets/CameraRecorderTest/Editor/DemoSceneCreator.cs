@@ -42,6 +42,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
         static Camera CreateWorld()
         {
             var camera = new GameObject("Recorded Camera", typeof(Camera), typeof(AudioListener)).GetComponent<Camera>();
+            camera.tag = "MainCamera";
             camera.transform.position = new Vector3(0, 0, -8);
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color32(24, 30, 48, 255);
@@ -177,6 +178,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
         {
             GameObject scroll = DefaultControls.CreateScrollView(Resources());
             scroll.name = "Settings";
+            ClipWithoutStencil(scroll);
             scroll.transform.SetParent(panel, false);
             scroll.GetComponent<Image>().color = new Color(1, 1, 1, 0.05f);
             scroll.AddComponent<LayoutElement>().flexibleHeight = 1;
@@ -265,6 +267,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
         internal static Dropdown CreateDropdown(Transform parent, string label, params string[] options)
         {
             var dropdown = Add(CreateRow(parent, label), DefaultControls.CreateDropdown(Resources())).GetComponent<Dropdown>();
+            ClipWithoutStencil(dropdown.gameObject);
             dropdown.ClearOptions();
             dropdown.AddOptions(new System.Collections.Generic.List<string>(options));
             return dropdown;
@@ -317,6 +320,21 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             text.raycastTarget = false;
             text.text = value;
             return text;
+        }
+
+        /// <summary>
+        /// Unity's scroll views clip with the stencil buffer. With URP that fails on overlay canvases as
+        /// soon as a second camera draws to a part of the screen, such as a minimap.
+        /// </summary>
+        internal static void ClipWithoutStencil(GameObject root)
+        {
+            foreach (Mask mask in root.GetComponentsInChildren<Mask>(true))
+            {
+                GameObject item = mask.gameObject;
+                Object.DestroyImmediate(mask);
+                Object.DestroyImmediate(item.GetComponent<Image>()); // only for the stencil
+                item.AddComponent<RectMask2D>();
+            }
         }
 
         internal static void SetLayout(HorizontalOrVerticalLayoutGroup group, int padding, float spacing)

@@ -25,8 +25,12 @@ namespace SunShine.CameraRecorder.Editor
                     CameraChoice? choice = settings.DrawCameraChoice();
                     if (choice == CameraChoice.One) settings.Field("Camera", "Camera", "The camera to record. When empty, the main camera.");
                     if (choice == CameraChoice.Several)
-                        EditorGUILayout.PropertyField(serializedObject.FindProperty("Cameras"),
-                            new GUIContent("Cameras", "With URP, a base camera brings the overlay cameras of its stack."));
+                        using (new EditorGUILayout.HorizontalScope())
+                        {
+                            GUILayout.Space(12); // the arrow of a list is left of it
+                            EditorGUILayout.PropertyField(serializedObject.FindProperty("Cameras"),
+                                new GUIContent("Cameras", "With URP, a base camera brings the overlay cameras of its stack."));
+                        }
                 }
             settings.DrawVideo(targets.Length == 1 ? ((CameraRecorderBehaviour)target).EffectiveSettings() : null);
             settings.DrawSound(true);

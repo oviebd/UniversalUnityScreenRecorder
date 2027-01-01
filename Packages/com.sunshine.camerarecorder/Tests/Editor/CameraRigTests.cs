@@ -155,6 +155,17 @@ namespace SunShine.CameraRecorder.Tests
         }
 
         [Test]
+        public void EditorChoosesTheGameCameraWithoutATag()
+        {
+            Camera game = NewCamera(Color.blue, 0);
+            NewCamera(Color.red, 5, new Rect(0, 0, 0.25f, 0.25f));
+            NewCamera(Color.red, 6).clearFlags = CameraClearFlags.Depth;
+            Assert.AreEqual(game, Editor.EditorCameras.Resolve(""));
+            Camera top = NewCamera(Color.green, 1);
+            Assert.AreEqual(top, Editor.EditorCameras.Resolve(""));
+        }
+
+        [Test]
         public void AllNeedsACamera() => Assert.AreEqual(RecorderErrorCode.InvalidSettings, CodeOf(() => CameraRig.All()));
 
         [Test]

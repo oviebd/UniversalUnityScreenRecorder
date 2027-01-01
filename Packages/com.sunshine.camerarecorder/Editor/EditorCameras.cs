@@ -28,7 +28,7 @@ namespace SunShine.CameraRecorder.Editor
         /// <summary>Null when there is no such camera.</summary>
         public static Camera Resolve(string path)
         {
-            if (string.IsNullOrEmpty(path)) return Camera.main != null ? Camera.main : TopCamera();
+            if (string.IsNullOrEmpty(path)) return Camera.main != null ? Camera.main : GameCamera();
             return Find().TryGetValue(path, out Camera camera) ? camera : null;
         }
 
@@ -43,13 +43,23 @@ namespace SunShine.CameraRecorder.Editor
             return cameras;
         }
 
-        /// <summary>The active camera that draws last on the screen, for scenes without a MainCamera tag.</summary>
-        static Camera TopCamera()
+        /// <summary>
+        /// The best guess for scenes without a MainCamera tag: the active camera that fills most of the
+        /// screen, and the top one of several. Cameras without a background, as for UI, come last.
+        /// </summary>
+        static Camera GameCamera()
         {
-            Camera top = null;
+            Camera best = null;
+            (bool, float, float) bestRank = default;
             foreach (Camera camera in Camera.allCameras)
-                if (camera.targetTexture == null && (top == null || camera.depth > top.depth)) top = camera;
-            return top;
+            {
+                if (camera.targetTexture != null || CameraRig.IsOverlay(camera)) continue;
+                var rank = (camera.clearFlags <= CameraClearFlags.SolidColor, camera.rect.width * camera.rect.height, camera.depth);
+                if (best != null && rank.CompareTo(bestRank) <= 0) continue;
+                best = camera;
+                bestRank = rank;
+            }
+            return best;
         }
 
         static string PathOf(Transform item) =>

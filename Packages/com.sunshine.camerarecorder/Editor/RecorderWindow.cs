@@ -162,7 +162,7 @@ namespace SunShine.CameraRecorder.Editor
                 names.Add(path.stringValue + " (not in the scene)");
             }
             EditorGUI.BeginChangeCheck();
-            int chosen = EditorGUILayout.Popup(new GUIContent("Camera", "Automatic is the camera with the tag MainCamera, or else the active one on top."), shown, names.ToArray());
+            int chosen = EditorGUILayout.Popup(new GUIContent("Camera", "Automatic is the camera with the tag MainCamera, or else the one that fills most of the screen."), shown, names.ToArray());
             if (EditorGUI.EndChangeCheck() && chosen != shown) path.stringValue = chosen == 0 ? "" : names[chosen];
         }
 

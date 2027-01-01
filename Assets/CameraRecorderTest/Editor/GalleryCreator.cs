@@ -45,6 +45,7 @@ namespace SunShine.CameraRecorder.TestApp.Editor
             // The list.
             GameObject scroll = DefaultControls.CreateScrollView(DemoSceneCreator.Resources());
             scroll.name = "List";
+            DemoSceneCreator.ClipWithoutStencil(scroll);
             scroll.transform.SetParent(safe, false);
             scroll.GetComponent<Image>().color = Color.clear;
             var scrollArea = (RectTransform)scroll.transform;

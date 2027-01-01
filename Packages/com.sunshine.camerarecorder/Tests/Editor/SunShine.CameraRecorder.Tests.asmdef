@@ -4,6 +4,7 @@
   "references": [
     "SunShine.CameraRecorder",
     "SunShine.CameraRecorder.UI",
+    "SunShine.CameraRecorder.Editor",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner",
     "Unity.RenderPipelines.Universal.Runtime",

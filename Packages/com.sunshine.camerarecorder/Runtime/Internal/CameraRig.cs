@@ -312,7 +312,7 @@ namespace SunShine.CameraRecorder
             GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset &&
             camera.TryGetComponent(out UniversalAdditionalCameraData data) ? data : null;
 
-        static bool IsOverlay(Camera camera)
+        internal static bool IsOverlay(Camera camera)
         {
             UniversalAdditionalCameraData data = UrpData(camera);
             return data != null && data.renderType == CameraRenderType.Overlay;
@@ -324,7 +324,7 @@ namespace SunShine.CameraRecorder
             return data != null && data.renderType == CameraRenderType.Base ? data.cameraStack : null;
         }
 #else
-        static bool IsOverlay(Camera camera) => false;
+        internal static bool IsOverlay(Camera camera) => false;
         static List<Camera> StackOf(Camera camera) => null;
 #endif
 
