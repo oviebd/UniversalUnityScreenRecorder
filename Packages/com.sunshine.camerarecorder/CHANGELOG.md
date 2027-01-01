@@ -21,6 +21,7 @@
 - Fixed Android files that were larger than `VideoBitrate` asks for.
 - Fixed recordings without frames, and so without a file, from the second time in Play mode on when domain reload is off.
 - Leaving Play mode in the editor during a recording now finishes the file. It was deleted before.
+- Fixed recording in Unity 2022.3, which did not find the native plugins on macOS and Windows.
 - **Tools > Camera Recorder > Recorder Window** records in the editor without changes to the scene. It can
   start with Play mode, and lists the recordings.
 - The Recorder Window and the Inspector have a panel with the time, the state and the frame counters, and

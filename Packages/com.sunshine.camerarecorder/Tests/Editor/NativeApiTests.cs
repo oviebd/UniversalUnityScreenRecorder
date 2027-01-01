@@ -67,6 +67,19 @@ namespace SunShine.CameraRecorder.Tests
             NativeApi.RequireMatchingPlugin();
         }
 
+        // Unity 6 saves them in a format from which Unity 2022.3 does not read the platforms, and then it
+        // does not find the plugin. If this fails, restore the old .meta file.
+        [Test]
+        public void PluginSettingsWorkInUnity2022()
+        {
+            string folder = Path.GetFullPath("Packages/com.sunshine.camerarecorder/Plugins");
+            foreach (string path in Directory.GetFiles(folder, "*.meta", SearchOption.AllDirectories))
+            {
+                string text = File.ReadAllText(path);
+                if (text.Contains("platformData:")) StringAssert.Contains("  serializedVersion: 2\n", text, path);
+            }
+        }
+
         static int Number(string pattern)
         {
             Match match = Regex.Match(s_header, pattern);
